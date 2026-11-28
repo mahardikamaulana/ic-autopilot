@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         IC Autopilot
 // @namespace    idlecorp-toolkit
-// @version      3.0.4
+// @version      3.0.5
 // @author       XPARAD0X
 // @description  Early-game Autopilot, CD Farm (Construction Data by building and demolishing buildings; Auto picks the cheapest source itself), Lab runner (keeps the Manufacturing Labs researching), Auto ship (an "Auto ship" button on every distributor bid), Auto utilities (an "Auto" switch that keeps the power and water subscriptions at what the groups need), Core plan, Keep online (keeps the socket alive while the tab is hidden), Module watch (alerts when a listed module matches a saved filter; never buys) and Auto modules (arranges the modules over the group sockets for the most value) for IdleCorp, each with a panel, menu or switch in the game UI. Everything runs live by default.
 // @homepageURL  https://github.com/mahardikamaulana/ic-autopilot
@@ -815,7 +815,7 @@
       addEventListener("keydown", onKey, true);
     const rep = (_k, v) => v === Infinity ? "Infinity" : v;
     const rev = (_k, v) => v === "Infinity" ? Infinity : v;
-    const MODS = ["earlyGame", "cdFarm", "labRunner", "autoUtil", "corePlan", "keepOnline", "moduleWatch", "autoModules"];
+    const MODS = ["earlyGame", "cdFarm", "labRunner", "autoUtil", "corePlan", "moduleWatch", "autoModules"];
     function exportConfig() {
       const out = { app: "idlecorp-toolkit", format: 1, exportedAt: new Date().toISOString() };
       for (const m of MODS)
@@ -8272,13 +8272,10 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     if (!core)
       throw new Error("the shared core did not load");
     const HAS_DOM = typeof document !== "undefined" && !!document.body;
-    const saved = core.settings("idc.keepOnline");
     const TAG = "KO";
     const GAP_LOG_MS = 30000;
     if (W.keepOnline?._unload)
       W.keepOnline._unload();
-    const s0 = saved.load();
-    let on = typeof s0?.on === "boolean" ? s0.on : true;
     const watch = { count: -1, changedAt: Date.now(), longestGapMs: 0, ws: null, reconnects: 0, logged: false };
     function check() {
       const s = core.sock, now = Date.now();
@@ -8302,43 +8299,22 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       }
     }
     const stopWatch = core.every(5000, check);
-    function applySpoof(enable) {
+    function applySpoof() {
       if (!HAS_DOM)
         return;
-      if (enable) {
-        Object.defineProperty(document, "hidden", { configurable: true, get: () => false });
-        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
-      } else {
-        delete document.hidden;
-        delete document.visibilityState;
-      }
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => false });
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
       document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
-    }
-    function set(v) {
-      on = !!v;
-      saved.save({ on });
-      applySpoof(on);
-      core.ledger.add(TAG, "info", "keep online " + (on ? "on: the game sees the tab as visible" : "off: the tab reports its real visibility"));
-      return on;
     }
     function status() {
       check();
-      return { on, realHidden: core.realHidden(), link: core.link().state, longestGapMs: watch.longestGapMs, reconnects: watch.reconnects };
+      return { on: true, realHidden: core.realHidden(), link: core.link().state, longestGapMs: watch.longestGapMs, reconnects: watch.reconnects };
     }
-    if (on)
-      applySpoof(true);
+    applySpoof();
     W.keepOnline = {
-      set,
       status,
       get on() {
-        return on;
-      },
-      exportCfg: () => ({ on }),
-      importCfg(o) {
-        if (typeof o?.on !== "boolean")
-          return { applied: [], skipped: ["on"] };
-        set(o.on);
-        return { applied: ["on"], skipped: [] };
+        return true;
       },
       _unload() {
         stopWatch();
@@ -8348,7 +8324,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         }
       }
     };
-    console.log("[keepOnline] ready: " + (on ? "on (the game sees the tab as visible)" : "off") + ". keepOnline.set(true|false), keepOnline.status()");
+    console.log("[keepOnline] ready: always on (the game sees the tab as visible). keepOnline.status()");
     return W.keepOnline;
   }
 
@@ -16838,13 +16814,9 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         render();
       }, def: false });
       refs.planSel = K.selectField("Plan preset", core.plans.list().map((p) => ({ id: p.id, label: p.label })), { get: () => cfg.plan, set: (id) => setCfg("plan", id), def: DEFAULTS.plan, describe: (id) => planOf(id).desc });
-      refs.keepOnline = K.toggleField("Keep online", "The game sees this tab as visible, so its socket watchdog keeps it online while the tab is hidden.", { get: () => !!W.keepOnline?.on, set: (v) => {
-        W.keepOnline?.set(v);
-        render();
-      }, def: true });
       refs.settings = K.settingsTab({
         lockText: "Stop the live run to change settings.",
-        tail: [K.group("Connection", refs.keepOnline.el), K.group("Experimental", refs.dryRunSwitch.el)],
+        tail: [K.group("Experimental", refs.dryRunSwitch.el)],
         groups: [
           K.group("Plan", refs.planSel.el),
           K.group("Build targets", mk("div", { class: "idc-two" }, ...amount("workshops", "sawmills", "ironMines", "coalMines", "goldMines", "ironFrameWorkshops"))),

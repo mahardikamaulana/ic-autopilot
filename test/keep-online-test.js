@@ -39,46 +39,46 @@ function setup({ storedOn } = {}) {
 function load() { createKeepOnline(globalThis.idleCore); }
 function unload() { globalThis.keepOnline?._unload(); delete globalThis.keepOnline; }
 
-t('on by default: the game reads the tab as visible, the real state stays hidden', () => {
+t('always on on load: the game reads the tab as visible, the real state stays hidden', () => {
   const { doc, seen } = setup();
   load();
   assert.strictEqual(doc.hidden, false);
   assert.strictEqual(doc.visibilityState, 'visible');
   assert.strictEqual(idleCore.realHidden(), true, 'the core still sees the real state');
   assert.deepStrictEqual(seen, ['visible'], 'one visibilitychange goes out after install');
+  assert.strictEqual(keepOnline.on, true);
   unload();
 });
 
-t('a saved off stays off on load: no spoof, no event', () => {
+t('legacy saved off is ignored on load: still spoofs visible and stays on', () => {
   const { doc, seen } = setup({ storedOn: false });
   load();
+  assert.strictEqual(doc.hidden, false);
+  assert.strictEqual(doc.visibilityState, 'visible');
+  assert.deepStrictEqual(seen, ['visible']);
+  assert.strictEqual(keepOnline.on, true);
+  unload();
+});
+
+t('_unload() restores the native hidden and visibilityState properties', () => {
+  const { doc } = setup();
+  load();
+  assert.strictEqual(doc.hidden, false);
+  unload();
   assert.strictEqual(doc.hidden, true);
   assert.strictEqual(doc.visibilityState, 'hidden');
-  assert.deepStrictEqual(seen, []);
-  unload();
 });
 
-t('set(false) restores the real state and tells listeners; set(true) spoofs again', () => {
-  const { doc, seen, disk } = setup();
-  load();
-  keepOnline.set(false);
-  assert.strictEqual(doc.hidden, true, 'native value back');
-  assert.strictEqual(doc.visibilityState, 'hidden');
-  assert.strictEqual(seen.at(-1), 'hidden', 'listeners re-read the real state');
-  assert.strictEqual(JSON.parse(disk['idc.keepOnline']).on, false, 'saved');
-  keepOnline.set(true);
-  assert.strictEqual(doc.hidden, false);
-  assert.strictEqual(seen.at(-1), 'visible');
-  unload();
-});
-
-t('settings export and import carry the switch', () => {
+t('status() reports always-on state and connection metrics', () => {
   setup();
   load();
-  assert.deepStrictEqual(keepOnline.exportCfg(), { on: true });
-  assert.deepStrictEqual(keepOnline.importCfg({ on: false }), { applied: ['on'], skipped: [] });
-  assert.strictEqual(keepOnline.on, false);
-  assert.deepStrictEqual(keepOnline.importCfg({ on: 'yes' }), { applied: [], skipped: ['on'] }, 'a non-boolean is refused');
+  assert.deepStrictEqual(keepOnline.status(), {
+    on: true,
+    realHidden: true,
+    link: 'open',
+    longestGapMs: 0,
+    reconnects: 0,
+  });
   unload();
 });
 

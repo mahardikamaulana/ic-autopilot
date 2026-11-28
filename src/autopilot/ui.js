@@ -113,10 +113,9 @@ export function createUi(core, cfg, DEFAULTS, state, { W, store, HAS_DOM, S, D, 
     const offBtn = mk('button', { type: 'button', onclick: () => { const hrs = Number(refs.hours.input.value); if (hrs > 0) { Rn.offline(hrs); render(); } } }, 'Keep bills');
     refs.dryRunSwitch = K.toggleField('Dry run switch', 'Shows the Dry run / Live switch in the footer. Dry run works out every step and sends nothing.', { get: () => !!ui.dryRunSwitch, set: (v) => { ui.dryRunSwitch = v; saveUi(); if (!state.running && !state.active) cfg.dryRun = v; render(); }, def: false });
     refs.planSel = K.selectField('Plan preset', core.plans.list().map((p) => ({ id: p.id, label: p.label })), { get: () => cfg.plan, set: (id) => setCfg('plan', id), def: DEFAULTS.plan, describe: (id) => planOf(id).desc });
-    refs.keepOnline = K.toggleField('Keep online', 'The game sees this tab as visible, so its socket watchdog keeps it online while the tab is hidden.', { get: () => !!W.keepOnline?.on, set: (v) => { W.keepOnline?.set(v); render(); }, def: true });
     refs.settings = K.settingsTab({
       lockText: 'Stop the live run to change settings.',
-      tail: [K.group('Connection', refs.keepOnline.el), K.group('Experimental', refs.dryRunSwitch.el)],
+      tail: [K.group('Experimental', refs.dryRunSwitch.el)],
       groups: [
         K.group('Plan', refs.planSel.el),
         K.group('Build targets', mk('div', { class: 'idc-two' }, ...amount('workshops', 'sawmills', 'ironMines', 'coalMines', 'goldMines', 'ironFrameWorkshops'))),

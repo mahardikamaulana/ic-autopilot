@@ -3,13 +3,9 @@ export function createKeepOnline(core) {
   const W = typeof window !== 'undefined' ? window : globalThis;
   if (!core) throw new Error('the shared core did not load');
   const HAS_DOM = typeof document !== 'undefined' && !!document.body;
-  const saved = core.settings('idc.keepOnline');
   const TAG = 'KO';
   const GAP_LOG_MS = 30000;
   if (W.keepOnline?._unload) W.keepOnline._unload();
-
-  const s0 = saved.load();
-  let on = typeof s0?.on === 'boolean' ? s0.on : true;
 
   const watch = { count: -1, changedAt: Date.now(), longestGapMs: 0, ws: null, reconnects: 0, logged: false };
   function check() {
@@ -24,45 +20,27 @@ export function createKeepOnline(core) {
   }
   const stopWatch = core.every(5000, check);
 
-  function applySpoof(enable) {
+  function applySpoof() {
     if (!HAS_DOM) return;
-    if (enable) {
-      Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
-      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
-    } else {
-      delete (/** @type {any} */ (document)).hidden;
-      delete (/** @type {any} */ (document)).visibilityState;
-    }
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
     document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
   }
 
-  function set(v) {
-    on = !!v;
-    saved.save({ on });
-    applySpoof(on);
-    core.ledger.add(TAG, 'info', 'keep online ' + (on ? 'on: the game sees the tab as visible' : 'off: the tab reports its real visibility'));
-    return on;
-  }
   function status() {
     check();
-    return { on, realHidden: core.realHidden(), link: core.link().state, longestGapMs: watch.longestGapMs, reconnects: watch.reconnects };
+    return { on: true, realHidden: core.realHidden(), link: core.link().state, longestGapMs: watch.longestGapMs, reconnects: watch.reconnects };
   }
 
-  if (on) applySpoof(true);
+  applySpoof();
   W.keepOnline = {
-    set, status,
-    get on() { return on; },
-    exportCfg: () => ({ on }),
-    importCfg(o) {
-      if (typeof o?.on !== 'boolean') return { applied: [], skipped: ['on'] };
-      set(o.on);
-      return { applied: ['on'], skipped: [] };
-    },
+    status,
+    get on() { return true; },
     _unload() {
       stopWatch();
       if (HAS_DOM) { delete (/** @type {any} */ (document)).hidden; delete (/** @type {any} */ (document)).visibilityState; }
     },
   };
-  console.log('[keepOnline] ready: ' + (on ? 'on (the game sees the tab as visible)' : 'off') + '. keepOnline.set(true|false), keepOnline.status()');
+  console.log('[keepOnline] ready: always on (the game sees the tab as visible). keepOnline.status()');
   return W.keepOnline;
 }

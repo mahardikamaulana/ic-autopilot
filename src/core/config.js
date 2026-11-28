@@ -24,7 +24,7 @@ export function createConfig({ store, hasDom, W, ledgerApi, toast, h }) {
 
   const rep = (_k, v) => (v === Infinity ? 'Infinity' : v);
   const rev = (_k, v) => (v === 'Infinity' ? Infinity : v);
-  const MODS = ['earlyGame', 'cdFarm', 'labRunner', 'autoUtil', 'corePlan', 'keepOnline', 'moduleWatch', 'autoModules'];
+  const MODS = ['earlyGame', 'cdFarm', 'labRunner', 'autoUtil', 'corePlan', 'moduleWatch', 'autoModules'];
 
   function exportConfig() {
     const out = { app: 'idlecorp-toolkit', format: 1, exportedAt: new Date().toISOString() };
