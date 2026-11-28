@@ -38,10 +38,10 @@ const CHECKS = [
   ['buyKits', 'Buy kit parts the corp can\'t make'],
   ['postBuyOrders', 'Post buy orders when no one sells'],
   ['dispatchOffice', 'Also unlock the Dispatch Office'],
-  ['autoResume', 'Resume after reload (as a dry run unless Live resume is on)'],
+  ['autoResume', 'Resume Live after reload'],
 ];
 const ADV_CHECKS = [
-  ['liveResume', 'Live resume: after a reload in this tab, go Live again after a 60 s cancel window'],
+  ['liveResume', 'Live resume: after a reload in this tab, resume Live automatically'],
   ['autoShipCotton', 'Auto-ship Cotton'],
   ['saveForCritical', 'Save for a ready plan building before buying camps/farms'],
   ['resumePaused', 'Resume groups paused by an unpaid bill'],
@@ -112,13 +112,13 @@ export function createUi(core, cfg, DEFAULTS, state, { W, store, HAS_DOM, S, D, 
     refs.billNow = mk('div', { class: 'idc-desc' });
     const offBtn = mk('button', { type: 'button', onclick: () => { const hrs = Number(refs.hours.input.value); if (hrs > 0) { Rn.offline(hrs); render(); } } }, 'Keep bills');
     refs.dryRunSwitch = K.toggleField('Dry run switch', 'Shows the Dry run / Live switch in the footer. Dry run works out every step and sends nothing.', { get: () => !!ui.dryRunSwitch, set: (v) => { ui.dryRunSwitch = v; saveUi(); if (!state.running && !state.active) cfg.dryRun = v; render(); }, def: false });
-    refs.planSeg = K.segField('Plan preset', core.plans.list().map((p) => ({ id: p.id, label: p.label })), { get: () => cfg.plan, set: (id) => setCfg('plan', id), def: DEFAULTS.plan, describe: (id) => planOf(id).desc });
+    refs.planSel = K.selectField('Plan preset', core.plans.list().map((p) => ({ id: p.id, label: p.label })), { get: () => cfg.plan, set: (id) => setCfg('plan', id), def: DEFAULTS.plan, describe: (id) => planOf(id).desc });
     refs.keepOnline = K.toggleField('Keep online', 'The game sees this tab as visible, so its socket watchdog keeps it online while the tab is hidden.', { get: () => !!W.keepOnline?.on, set: (v) => { W.keepOnline?.set(v); render(); }, def: true });
     refs.settings = K.settingsTab({
       lockText: 'Stop the live run to change settings.',
       tail: [K.group('Connection', refs.keepOnline.el), K.group('Experimental', refs.dryRunSwitch.el)],
       groups: [
-        K.group('Plan', refs.planSeg.el),
+        K.group('Plan', refs.planSel.el),
         K.group('Build targets', mk('div', { class: 'idc-two' }, ...amount('workshops', 'sawmills', 'ironMines', 'coalMines', 'goldMines', 'ironFrameWorkshops'))),
         K.group('Land price limits', mk('div', { class: 'idc-two' }, ...amount('landPaybackHours', 'maxAcrePriceEarly', 'maxAcrePrice')),
           mk('div', { class: 'idc-desc' }, 'Camps, farms and Gold Mines get land while it and the building pay back from their own income within this time; with no bid for what they make, the walls (most per acre, early on and later) apply.')),
@@ -155,7 +155,7 @@ export function createUi(core, cfg, DEFAULTS, state, { W, store, HAS_DOM, S, D, 
     if (!c) return null;
     const p = s ? D.phaseOf(s) : null;
     c.handedOff &&= p === 'done' || p >= 4;
-    return c.running || c.handedOff || p === 'done' ? c : null;
+    return c.running || c.resumeIn > 0 || c.handedOff || p === 'done' ? c : null;
   }
   const coreView = (cp) => !!cp && (cp.running || cp.handedOff);
   const stages = () => planOf(cfg.plan).core.stages.map((x) => [x.id, x.name]);
@@ -177,7 +177,7 @@ export function createUi(core, cfg, DEFAULTS, state, { W, store, HAS_DOM, S, D, 
       ...cp.end.map((e) => { const m = /^(E\d) (ok|NO):/.exec(e); return m ? [m[1] + ' · ' + (endName(m[1]) ?? ''), m[2] === 'ok' ? '✓' : '·'] : [e, '']; }),
     ];
   }
-  const cpMode = (c) => (c.running ? (c.resumeIn ? 'resuming Live in ' + c.resumeIn + ' s' : c.dryRun ? 'dry run' : 'live') : 'stopped');
+  const cpMode = (c) => (c.resumeIn ? 'resuming Live in ' + c.resumeIn + ' s' : c.running ? (c.dryRun ? 'dry run' : 'live') : 'stopped');
 
   function onMain() {
     const s = read(), cp = cpOf(s);
@@ -249,7 +249,8 @@ export function createUi(core, cfg, DEFAULTS, state, { W, store, HAS_DOM, S, D, 
       const held = state.running && state.heldReason();
       let next;
       try { const d = D.decide(s); next = d.wait ? 'Waiting: ' + d.wait : 'Next: ' + d.reason; } catch (e) { next = 'error: ' + e.message; }
-      const cpLine = cp && (cp.running || !state.running) ? (cp.running ? (cp.dryRun ? 'Dry run. ' : '') + 'Core plan ' + (cp.next ? 'next: ' + cp.next : cp.waits[0] ? 'waiting: ' + cp.waits[0] : 'is reading the game…')
+      const cpLine = cp && (cp.running || cp.resumeIn || !state.running) ? (cp.running ? (cp.dryRun ? 'Dry run. ' : '') + 'Core plan ' + (cp.next ? 'next: ' + cp.next : cp.waits[0] ? 'waiting: ' + cp.waits[0] : 'is reading the game…')
+        : cp.resumeIn ? `Core plan resuming Live in ${cp.resumeIn} s.`
         : 'Core plan stopped' + (cp.stopReason ? ': ' + cp.stopReason : '') + '.') : '';
       refs.state.set(t, cv ? cpLine || 'Core plan stopped.'
         : held ? `Paused: ${held}`
@@ -262,14 +263,27 @@ export function createUi(core, cfg, DEFAULTS, state, { W, store, HAS_DOM, S, D, 
     refs.cdNote.set(n?.text ?? '', !!n?.btn && !!W.cdFarm?.panel);
     const recent = cv ? core.ledger.list().filter((e) => e.mod === 'CP').slice(-6).reverse().map((e) => new Date(e.t).toLocaleTimeString() + ' ' + e.text) : Rn.log;
     refs.log.replaceChildren(...recent.map((l) => mk('div', {}, l)));
-    refs.live.set(Rn.liveCountdownUntil ? `Resuming Live after the reload in ${Math.max(0, Math.ceil((Rn.liveCountdownUntil - Date.now()) / 1000))} s. ${ui.dryRunSwitch ? 'Cancel to resume as a dry run instead.' : 'Cancel to stay stopped.'}`
-      : cp?.resumeIn ? `Core plan resumes Live after the reload in ${cp.resumeIn} s. Cancel to keep it a dry run.` : '');
+    if (Rn.liveCountdownUntil) {
+      const sLeft = Math.max(0, Math.ceil((Rn.liveCountdownUntil - Date.now()) / 1000));
+      refs.live.set(
+        `Resuming Live after the reload in ${sLeft} s. ${ui.dryRunSwitch ? 'Cancel to resume as a dry run instead.' : 'Cancel to stay stopped.'}`,
+        true,
+        ui.dryRunSwitch ? 'Cancel: resume as a dry run' : 'Cancel',
+      );
+    } else if (cp?.resumeIn) {
+      const keepDry = cp.running && cp.dryRun;
+      refs.live.set(
+        `Core plan resumes Live after the reload in ${cp.resumeIn} s. ${keepDry ? 'Cancel to keep it a dry run.' : 'Cancel to stay stopped.'}`,
+        true,
+        keepDry ? 'Cancel: keep dry run' : 'Cancel',
+      );
+    } else refs.live.set('');
     refs.stall.set(Rn.stalled ? `Looks stalled: ${Rn.stalled}. Autopilot keeps running; check the log below.` : '');
     K.syncLog(P, ui, refs.logv);
     refs.alertBtn.hidden = core.notifyPerm() !== 'default';
 
     refs.settings.sync(state.running && !cfg.dryRun);
-    let changed = refs.planSeg.sync() ? 1 : 0;
+    let changed = refs.planSel.sync() ? 1 : 0;
     for (const f of Object.values(refs.fields)) if (f.sync()) changed++;
     for (const k of Object.keys(refs.toggles)) if (refs.toggles[k].sync()) changed++;
     P.setTabBadge('settings', changed ? changed + ' setting' + (changed > 1 ? 's' : '') + ' changed from the defaults' : '');

@@ -226,6 +226,7 @@ export function createRunner(core, cfg, DEFAULTS, SESSION_ONLY, state, { W, stor
   }
 
   function start(opts = {}) {
+    liveCountdownUntil = 0;
     if (state.running) return console.warn('[earlyGame] already running');
     if (state.active) return console.warn('[earlyGame] the previous run is still finishing its step; try again in a few seconds');
     const owner = lockOwner();
@@ -245,7 +246,7 @@ export function createRunner(core, cfg, DEFAULTS, SESSION_ONLY, state, { W, stor
     loop();
     U.render();
   }
-  function stop() { if (state.running) stopReason = 'stopped by you'; state.running = false; clearLive(); state.save(); dropLock(); console.log('[earlyGame] stopped'); U.render(); }
+  function stop() { liveCountdownUntil = 0; if (state.running) stopReason = 'stopped by you'; state.running = false; clearLive(); state.save(); dropLock(); console.log('[earlyGame] stopped'); U.render(); }
 
   const exportCfg = () => ({ cfg: state.persistable() });
   function importCfg(o) {

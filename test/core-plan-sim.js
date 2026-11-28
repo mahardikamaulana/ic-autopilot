@@ -580,32 +580,24 @@ const fastPacer = () => ({ beforeCommand: async () => { }, noteConfirm() { }, no
     l2.cp.stop(); unload();
   });
 
-  await t('live resume after a reload: dry run first, Live after the countdown, cancel keeps it dry', async () => {
-    const disk = {}; globalThis.localStorage = mem(disk); globalThis.sessionStorage = mem();
-    disk['corePlan.v1'] = JSON.stringify({ cfg: { resumeSeconds: 1 } });
-    globalThis.sessionStorage.setItem('corePlan.v1.live', JSON.stringify({ t: Date.now() }));
-    const st = stageA(); st.items[MONEY] = 1; world(st);
-    const { cp } = load();
-    cp._setPacer(fastPacer());
-    assert.ok(cp.running && cp.cfg.dryRun, 'dry run until the countdown ends');
-    await waitFor(() => cp.cfg.dryRun === false, 3000);
-    assert.strictEqual(cp.cfg.dryRun, false);
-    cp.stop(); unload();
-    // cancel
-    globalThis.localStorage = mem({ 'corePlan.v1': JSON.stringify({ cfg: { resumeSeconds: 1 } }) }); globalThis.sessionStorage = mem();
-    globalThis.sessionStorage.setItem('corePlan.v1.live', JSON.stringify({ t: Date.now() }));
-    world(stageA());
-    const l = load();
-    l.cp.cancelResume();
-    await sleep(1400);
-    assert.ok(l.cp.cfg.dryRun, 'cancelled');
+  await t('live resume after a reload: always starts Live immediately, even with dryRunSwitch on', async () => {
+    for (const uiCfg of [null, { dryRunSwitch: true }]) {
+      const disk = { 'corePlan.v1': JSON.stringify({ cfg: { resumeSeconds: 1 } }) };
+      if (uiCfg) disk['earlyGame.ui'] = JSON.stringify(uiCfg);
+      globalThis.localStorage = mem(disk); globalThis.sessionStorage = mem();
+      globalThis.sessionStorage.setItem('corePlan.v1.live', JSON.stringify({ t: Date.now() }));
+      const st = stageA(); st.items[MONEY] = 1; world(st);
+      const { cp } = load();
+      cp._setPacer(fastPacer());
+      assert.ok(cp.running && !cp.cfg.dryRun && cp.status().resumeIn === 0, 'starts Live immediately (dryRunSwitch=' + !!uiCfg?.dryRunSwitch + ')');
+      cp.stop(); unload();
+    }
     // a stale flag does nothing
-    unload();
     globalThis.localStorage = mem(); globalThis.sessionStorage = mem();
     globalThis.sessionStorage.setItem('corePlan.v1.live', JSON.stringify({ t: Date.now() - 20 * 60000 }));
     world(stageA());
     const s = load();
-    assert.ok(!s.cp.running, 'a flag older than 10 minutes is ignored');
+    assert.ok(!s.cp.running && s.cp.status().resumeIn === 0, 'a flag older than 10 minutes is ignored');
     unload();
   });
 

@@ -425,6 +425,16 @@ async function sectionChrome(page, { q, attr, count, visible, ui }) {
   ok(await page.evaluate(() => document.activeElement?.getAttribute('aria-label') === 'Sawmills (at least)'), 'focus moves to the field when its reset button hides');
   ok(await page.$eval('.egp-panel [id$="-t-settings"] .idc-tabdot', (e) => e.hidden), 'dot clears once everything is default');
 
+  // Plan preset uses a <select> dropdown instead of radio buttons
+  const planSel = '.egp-panel select.idc-sel[aria-label="Plan preset"]';
+  ok(await count(planSel) === 1 && await count('.egp-panel [role=radiogroup][aria-label="Plan preset"]') === 0, 'Plan preset uses a select control instead of a radiogroup');
+  await page.selectOption(planSel, 'truck-chain');
+  ok(await page.evaluate(() => window.earlyGame.cfg.plan) === 'truck-chain', 'selecting Plan preset updates cfg.plan');
+  ok(await count('.egp-panel .idc-rst:not([hidden])') === 1, 'changed Plan preset shows a reset button');
+  await page.click('.egp-panel .idc-field .idc-rst:not([hidden])');
+  ok(await page.evaluate(() => window.earlyGame.cfg.plan) === 'xeraphire', 'reset button restores default Plan preset');
+  ok(await page.evaluate(() => document.activeElement?.getAttribute('aria-label') === 'Plan preset'), 'focus moves to the Plan preset select on reset');
+
   // reset settings: two-step + undo toast
   await page.fill('.egp-panel .idc-field input[aria-label="Sawmills (at least)"]', '11');
   await page.click('.egp-panel [id$="-t-settings"]');
@@ -972,50 +982,49 @@ async function sectionHandoff() {
     } finally { await browser.close(); }
   }
   {
-    // Reload mid-transition: the plan is already done and Autopilot was running. With the Dry run switch on it resumes as a dry run and Core plan starts at once.
+    // Reload mid-transition: the plan is already done and Autopilot was running. Even with Dry run switch on, it resumes Live and Core plan starts Live at once.
     const { browser, page, errors } = await open(1280, 800);
     try {
       await useStageB(page, true, { 'earlyGame.v2': { running: true }, 'earlyGame.ui': { open: true, dryRunSwitch: true } });
       await load(page);
       await until(page, () => window.corePlan.running, null, 15000);
       const t = await apText(page);
-      ok(await page.evaluate(() => window.earlyGame.running && window.corePlan.running && window.corePlan.cfg.dryRun), 'hand-off after a reload: Autopilot resumes and Core plan starts (dry run)');
+      ok(await page.evaluate(() => window.earlyGame.running && !window.earlyGame.cfg.dryRun && window.corePlan.running && !window.corePlan.cfg.dryRun), 'hand-off after a reload: Autopilot resumes Live and Core plan starts Live');
       ok(t.label === 'Xeraphire Plan' && /Early game✓ done/.test(t.rows), 'hand-off after a reload: panel is Core plan\'s, early plan done', JSON.stringify(t));
       await page.evaluate(() => { window.earlyGame.stop(); window.corePlan.stop(); });
       ok(errors.length === 0, 'no console / page errors (handoff reload)', JSON.stringify(errors));
     } finally { await browser.close(); }
   }
   {
-    // Reload after the hand-off while Core plan was Live: its 60 s Live resume countdown shows in the panel; Cancel keeps it a dry run.
-    const { browser, page, errors } = await open(1280, 800);
-    try {
-      await useStageB(page, true, { 'corePlan.v1.mem.handoff': { stopped: Date.now() }, 'earlyGame.ui': { open: true } });
-      await page.evaluate(() => sessionStorage.setItem('corePlan.v1.live', JSON.stringify({ t: Date.now() })));
-      await load(page);
-      await until(page, () => /Core plan resumes Live/.test(document.querySelector('.egp-panel .idc-note:not([hidden])')?.textContent ?? ''), null, 8000);
-      const t = await apText(page);
-      ok(t.label === 'Xeraphire Plan' && t.main === 'Stop' && /resuming Live in \d+ s/.test(t.rows), 'hand-off reload: Core plan resume countdown shows in the panel', JSON.stringify(t));
-      await page.click('.egp-panel .idc-note:not([hidden]) button');
-      await page.waitForTimeout(1300);
-      ok(await page.evaluate(() => window.corePlan.running && window.corePlan.cfg.dryRun && !window.corePlan.status().resumeIn
-        && !document.querySelector('.egp-panel .idc-note:not([hidden])')?.textContent.includes('resumes Live')), 'hand-off reload: Cancel keeps Core plan a dry run and hides the countdown');
-      await page.evaluate(() => window.corePlan.stop());
-      ok(errors.length === 0, 'no console / page errors (handoff resume)', JSON.stringify(errors));
-    } finally { await browser.close(); }
+    // Reload after the hand-off while Core plan was Live (dryRunSwitch off or on): Core plan resumes Live immediately (never dry run).
+    for (const dryRunSwitch of [false, true]) {
+      const { browser, page, errors } = await open(1280, 800);
+      try {
+        await useStageB(page, true, { 'corePlan.v1.mem.handoff': { stopped: Date.now() }, 'earlyGame.ui': { open: true, ...(dryRunSwitch ? { dryRunSwitch: true } : {}) } });
+        await page.evaluate(() => sessionStorage.setItem('corePlan.v1.live', JSON.stringify({ t: Date.now() })));
+        await load(page);
+        await until(page, () => window.corePlan.running && !window.corePlan.cfg.dryRun, null, 8000);
+        const t = await apText(page);
+        const badge = await page.$eval('.egp-panel .idc-badge', (e) => e.textContent);
+        ok(await page.evaluate(() => window.corePlan.running && !window.corePlan.cfg.dryRun && window.corePlan.status().resumeIn === 0)
+          && badge === 'Live' && t.main === 'Stop' && t.label === 'Xeraphire Plan',
+        `hand-off reload (dryRunSwitch=${dryRunSwitch}): Core plan resumes Live immediately`, JSON.stringify({ ...t, badge }));
+        await page.evaluate(() => window.corePlan.stop());
+        ok(errors.length === 0, `no console / page errors (handoff resume dryRunSwitch=${dryRunSwitch})`, JSON.stringify(errors));
+      } finally { await browser.close(); }
+    }
   }
   {
-    // Reload with both Live (Autopilot with liveResume, Core plan) before the hand-off: one Cancel cancels both countdowns (Autopilot stays stopped: dry run is off).
+    // Reload with both Live (Autopilot with liveResume, Core plan) before the hand-off: both resume Live immediately.
     const { browser, page, errors } = await open(1280, 800);
     try {
       await useStageB(page, true, { 'earlyGame.v2': { running: true, cfg: { liveResume: true } }, 'earlyGame.ui': { open: true } });
       await page.evaluate(() => { const f = JSON.stringify({ t: Date.now() }); sessionStorage.setItem('corePlan.v1.live', f); sessionStorage.setItem('earlyGame.v2.live', f); });
       await load(page);
-      await until(page, () => /Resuming Live after the reload/.test(document.querySelector('.egp-panel .idc-note:not([hidden])')?.textContent ?? '') && window.corePlan.status().resumeIn > 0, null, 10000);
-      await page.click('.egp-panel .idc-note:not([hidden]) button');
-      await page.waitForTimeout(1300);
-      ok(await page.evaluate(() => window.corePlan.status().resumeIn === 0 && !window.earlyGame.running), 'hand-off reload: one Cancel cancels both Live countdowns');
+      await until(page, () => window.earlyGame.running && window.corePlan.running, null, 10000);
+      ok(await page.evaluate(() => window.earlyGame.running && !window.earlyGame.cfg.dryRun && window.corePlan.running && !window.corePlan.cfg.dryRun && window.corePlan.status().resumeIn === 0), 'hand-off reload: both Autopilot and Core plan resume Live immediately');
       await page.evaluate(() => { window.earlyGame.stop(); window.corePlan.stop(); });
-      ok(errors.length === 0, 'no console / page errors (handoff two countdowns)', JSON.stringify(errors));
+      ok(errors.length === 0, 'no console / page errors (handoff two live)', JSON.stringify(errors));
     } finally { await browser.close(); }
   }
   {

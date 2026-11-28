@@ -56,7 +56,6 @@ export function createEarlyGame(core = globalThis.idleCore) {
 
   const TAB = Math.random().toString(36).slice(2);
   const LOCK_KEY = KEY + '.lock', LIVE_KEY = KEY + '.live';
-  const liveFlag = (() => { try { const f = JSON.parse(sstore?.getItem(LIVE_KEY) || 'null'); return f && Date.now() - f.t < 10 * 60000 ? f : null; } catch { return null; } })();
 
   const state = {
     running: false,
@@ -291,12 +290,9 @@ export function createEarlyGame(core = globalThis.idleCore) {
         await core.sleep(2000);
         if (state.unloaded || state.running) return;
       }
-      let live = false;
-      if (!U.ui.dryRunSwitch || (cfg.liveResume && liveFlag)) { live = await Rn.liveCountdown(); if (state.unloaded || state.running) return; if (!live && !U.ui.dryRunSwitch) return; }
-      cfg.dryRun = !live;
-      console.log(live ? '[earlyGame] resuming the run from before the reload, LIVE (liveResume)'
-        : '[earlyGame] resuming the run from before the reload (as a DRY RUN: switch to Live in the panel to send again)');
-      Rn.start();
+      cfg.dryRun = false;
+      console.log('[earlyGame] resuming the run from before the reload, LIVE');
+      Rn.start({ dryRun: false });
     }
   })();
 

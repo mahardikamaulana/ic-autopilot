@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         IC Autopilot
 // @namespace    idlecorp-toolkit
-// @version      3.0.3
+// @version      3.0.4
 // @author       XPARAD0X
 // @description  Early-game Autopilot, CD Farm (Construction Data by building and demolishing buildings; Auto picks the cheapest source itself), Lab runner (keeps the Manufacturing Labs researching), Auto ship (an "Auto ship" button on every distributor bid), Auto utilities (an "Auto" switch that keeps the power and water subscriptions at what the groups need), Core plan, Keep online (keeps the socket alive while the tab is hidden), Module watch (alerts when a listed module matches a saved filter; never buys) and Auto modules (arranges the modules over the group sockets for the most value) for IdleCorp, each with a panel, menu or switch in the game UI. Everything runs live by default.
 // @homepageURL  https://github.com/mahardikamaulana/ic-autopilot
@@ -1691,6 +1691,7 @@ fieldset.idc-form:disabled .idc-field,fieldset.idc-form:disabled .idc-check,fiel
 .idc-panel .idc-quicks button:hover{border-color:var(--border,rgba(255,255,255,.09));color:var(--ink,#ededee)}
 .idc-panel .idc-quicks button.on,.idc-panel .idc-quicks button[aria-pressed="true"]{background:var(--accent-wash,rgba(91,141,239,.14));color:var(--accent,#5b8def)}
 .idc-sel{min-width:0;height:28px;padding:0 6px;border-radius:6px;border:1px solid var(--border,rgba(255,255,255,.09));background:var(--surface-2,#1d1d20);color:var(--ink,#ededee);font:inherit;font-size:12.5px;box-sizing:border-box}
+.idc-field>.idc-sel{width:100%;height:30px}
 .idc-lrow{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;padding:8px;border-radius:8px;border:1px solid var(--border,rgba(255,255,255,.09))}
 .idc-lrow.skip{border-style:dashed;opacity:.75}
 .idc-lrow .idc-two{gap:6px}
@@ -1824,7 +1825,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         el._rst.title = hint;
         el._rst.onclick = () => {
           onReset();
-          (el.querySelector("input") || el.querySelector('.idc-seg button[aria-checked="true"]'))?.focus();
+          (el.querySelector("input, select") || el.querySelector('.idc-seg button[aria-checked="true"]'))?.focus();
         };
       }
     }
@@ -2293,10 +2294,12 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       const text = h("span");
       const btn = h("button", { type: "button", onclick: () => onButton?.() }, label);
       const el = h("div", { class: "idc-note", hidden: true }, text, btn);
-      return { el, set(msg, showBtn = !!onButton) {
+      return { el, set(msg, showBtn = !!onButton, btnLabel) {
         el.hidden = !msg;
         setText(text, msg || "");
         btn.hidden = !showBtn;
+        if (btnLabel != null)
+          setText(btn, btnLabel);
       } };
     }
     function disclosure(title, kids, opts = {}) {
@@ -2389,6 +2392,34 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         desc,
         sync(text) {
           sg.sync();
+          setText(desc, text ?? describe(get()) ?? "");
+          const m = !Object.is(get(), def);
+          setModified(el, m, "Reset to " + defLabel, () => set(def));
+          return m;
+        }
+      };
+    }
+    function selectField(label, opts, o) {
+      const { get, set, def, describe = (_id) => "" } = o;
+      const select = h("select", {
+        class: "idc-sel",
+        "aria-label": label,
+        onchange: () => {
+          const pick = opts.find((opt) => String(opt.id) === select.value);
+          set(pick ? pick.id : select.value);
+        }
+      }, ...opts.map((opt) => h("option", { value: String(opt.id) }, opt.label)));
+      const desc = h("div", { class: "idc-desc" });
+      const el = field(label, select, desc);
+      const defLabel = opts.find((opt) => Object.is(opt.id, def))?.label ?? "";
+      return {
+        el,
+        select,
+        desc,
+        sync(text) {
+          const cur = String(get() ?? "");
+          if (select.value !== cur)
+            select.value = cur;
           setText(desc, text ?? describe(get()) ?? "");
           const m = !Object.is(get(), def);
           setModified(el, m, "Reset to " + defLabel, () => set(def));
@@ -2529,6 +2560,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       amountField,
       toggleField,
       segField,
+      selectField,
       quickPicks,
       runModeSeg,
       settingsTab,
@@ -10079,10 +10111,14 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     }
     function scheduleResume() {
       resumeLeft = cfg.resumeSeconds;
-      ledgerNote("info", "resuming Live after the reload in " + resumeLeft + " s (corePlan.cancelResume() or Alt+Shift+X cancels; it then runs as a dry run)");
+      ledgerNote("info", "resuming Live after the reload in " + resumeLeft + " s (corePlan.cancelResume() or Alt+Shift+X cancels" + (running && cfg.dryRun ? "; it then runs as a dry run" : "; it then stays stopped") + ")");
+      if (!running)
+        step();
       resumeTimer = setInterval(() => {
         if (unloaded)
           return cancelResume();
+        if (!running && !last?.stage)
+          step();
         if (--resumeLeft > 0)
           return;
         cancelResume();
@@ -10104,6 +10140,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       holds.delete(who);
     }
     function start(o = {}) {
+      cancelResume();
       if (running && !(o.dryRun === false && cfg.dryRun))
         return status();
       const dry = o.dryRun !== undefined ? !!o.dryRun : cfg.dryRun;
@@ -10147,6 +10184,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       return status();
     }
     function stop() {
+      cancelResume();
       if (!running)
         return status();
       running = false;
@@ -10154,7 +10192,6 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       loopTimer = null;
       clearLive();
       dropLock();
-      cancelResume();
       ledgerNote("info", "stopped");
       return status();
     }
@@ -10422,9 +10459,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     try {
       const f = JSON.parse(sstore?.getItem(LIVE_KEY) || "null");
       if (cfg.liveResume && f && Date.now() - f.t < 10 * 60000) {
-        runner.start({ dryRun: true });
-        cfg.dryRun = true;
-        runner.scheduleResume();
+        runner.start({ dryRun: false });
       }
     } catch {}
     console.log("[corePlan] ready: corePlan.status() reads the stage and conditions; corePlan.start() goes live, corePlan.start({ dryRun: true }) is a dry run");
@@ -16683,10 +16718,10 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     ["buyKits", "Buy kit parts the corp can't make"],
     ["postBuyOrders", "Post buy orders when no one sells"],
     ["dispatchOffice", "Also unlock the Dispatch Office"],
-    ["autoResume", "Resume after reload (as a dry run unless Live resume is on)"]
+    ["autoResume", "Resume Live after reload"]
   ];
   var ADV_CHECKS = [
-    ["liveResume", "Live resume: after a reload in this tab, go Live again after a 60 s cancel window"],
+    ["liveResume", "Live resume: after a reload in this tab, resume Live automatically"],
     ["autoShipCotton", "Auto-ship Cotton"],
     ["saveForCritical", "Save for a ready plan building before buying camps/farms"],
     ["resumePaused", "Resume groups paused by an unpaid bill"]
@@ -16802,7 +16837,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
           cfg.dryRun = v;
         render();
       }, def: false });
-      refs.planSeg = K.segField("Plan preset", core.plans.list().map((p) => ({ id: p.id, label: p.label })), { get: () => cfg.plan, set: (id) => setCfg("plan", id), def: DEFAULTS.plan, describe: (id) => planOf(id).desc });
+      refs.planSel = K.selectField("Plan preset", core.plans.list().map((p) => ({ id: p.id, label: p.label })), { get: () => cfg.plan, set: (id) => setCfg("plan", id), def: DEFAULTS.plan, describe: (id) => planOf(id).desc });
       refs.keepOnline = K.toggleField("Keep online", "The game sees this tab as visible, so its socket watchdog keeps it online while the tab is hidden.", { get: () => !!W.keepOnline?.on, set: (v) => {
         W.keepOnline?.set(v);
         render();
@@ -16811,7 +16846,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         lockText: "Stop the live run to change settings.",
         tail: [K.group("Connection", refs.keepOnline.el), K.group("Experimental", refs.dryRunSwitch.el)],
         groups: [
-          K.group("Plan", refs.planSeg.el),
+          K.group("Plan", refs.planSel.el),
           K.group("Build targets", mk("div", { class: "idc-two" }, ...amount("workshops", "sawmills", "ironMines", "coalMines", "goldMines", "ironFrameWorkshops"))),
           K.group("Land price limits", mk("div", { class: "idc-two" }, ...amount("landPaybackHours", "maxAcrePriceEarly", "maxAcrePrice")), mk("div", { class: "idc-desc" }, "Camps, farms and Gold Mines get land while it and the building pay back from their own income within this time; with no bid for what they make, the walls (most per acre, early on and later) apply.")),
           K.group("CD booster", mk("div", { class: "idc-two" }, ...amount("boosterBatch", "boosterMinCash", "boosterKeepCash")), tog("cdBooster")),
@@ -16870,7 +16905,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         return null;
       const p = s ? D.phaseOf(s) : null;
       c.handedOff &&= p === "done" || p >= 4;
-      return c.running || c.handedOff || p === "done" ? c : null;
+      return c.running || c.resumeIn > 0 || c.handedOff || p === "done" ? c : null;
     }
     const coreView = (cp) => !!cp && (cp.running || cp.handedOff);
     const stages = () => planOf(cfg.plan).core.stages.map((x) => [x.id, x.name]);
@@ -16902,7 +16937,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         })
       ];
     }
-    const cpMode = (c) => c.running ? c.resumeIn ? "resuming Live in " + c.resumeIn + " s" : c.dryRun ? "dry run" : "live" : "stopped";
+    const cpMode = (c) => c.resumeIn ? "resuming Live in " + c.resumeIn + " s" : c.running ? c.dryRun ? "dry run" : "live" : "stopped";
     function onMain() {
       const s = read(), cp = cpOf(s);
       if (state.running || cp?.running) {
@@ -17007,7 +17042,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         } catch (e) {
           next = "error: " + e.message;
         }
-        const cpLine = cp && (cp.running || !state.running) ? cp.running ? (cp.dryRun ? "Dry run. " : "") + "Core plan " + (cp.next ? "next: " + cp.next : cp.waits[0] ? "waiting: " + cp.waits[0] : "is reading the game…") : "Core plan stopped" + (cp.stopReason ? ": " + cp.stopReason : "") + "." : "";
+        const cpLine = cp && (cp.running || cp.resumeIn || !state.running) ? cp.running ? (cp.dryRun ? "Dry run. " : "") + "Core plan " + (cp.next ? "next: " + cp.next : cp.waits[0] ? "waiting: " + cp.waits[0] : "is reading the game…") : cp.resumeIn ? `Core plan resuming Live in ${cp.resumeIn} s.` : "Core plan stopped" + (cp.stopReason ? ": " + cp.stopReason : "") + "." : "";
         refs.state.set(t, cv ? cpLine || "Core plan stopped." : held ? `Paused: ${held}` : cpLine ? cpLine : state.running ? (cfg.dryRun ? "Dry run. " : "") + next : (Rn.stopReason ? `Stopped: ${Rn.stopReason}. ` : "Stopped. ") + next);
       }
       const cv = coreView(cp);
@@ -17015,12 +17050,19 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       refs.cdNote.set(n?.text ?? "", !!n?.btn && !!W.cdFarm?.panel);
       const recent = cv ? core.ledger.list().filter((e) => e.mod === "CP").slice(-6).reverse().map((e) => new Date(e.t).toLocaleTimeString() + " " + e.text) : Rn.log;
       refs.log.replaceChildren(...recent.map((l) => mk("div", {}, l)));
-      refs.live.set(Rn.liveCountdownUntil ? `Resuming Live after the reload in ${Math.max(0, Math.ceil((Rn.liveCountdownUntil - Date.now()) / 1000))} s. ${ui.dryRunSwitch ? "Cancel to resume as a dry run instead." : "Cancel to stay stopped."}` : cp?.resumeIn ? `Core plan resumes Live after the reload in ${cp.resumeIn} s. Cancel to keep it a dry run.` : "");
+      if (Rn.liveCountdownUntil) {
+        const sLeft = Math.max(0, Math.ceil((Rn.liveCountdownUntil - Date.now()) / 1000));
+        refs.live.set(`Resuming Live after the reload in ${sLeft} s. ${ui.dryRunSwitch ? "Cancel to resume as a dry run instead." : "Cancel to stay stopped."}`, true, ui.dryRunSwitch ? "Cancel: resume as a dry run" : "Cancel");
+      } else if (cp?.resumeIn) {
+        const keepDry = cp.running && cp.dryRun;
+        refs.live.set(`Core plan resumes Live after the reload in ${cp.resumeIn} s. ${keepDry ? "Cancel to keep it a dry run." : "Cancel to stay stopped."}`, true, keepDry ? "Cancel: keep dry run" : "Cancel");
+      } else
+        refs.live.set("");
       refs.stall.set(Rn.stalled ? `Looks stalled: ${Rn.stalled}. Autopilot keeps running; check the log below.` : "");
       K.syncLog(P, ui, refs.logv);
       refs.alertBtn.hidden = core.notifyPerm() !== "default";
       refs.settings.sync(state.running && !cfg.dryRun);
-      let changed = refs.planSeg.sync() ? 1 : 0;
+      let changed = refs.planSel.sync() ? 1 : 0;
       for (const f of Object.values(refs.fields))
         if (f.sync())
           changed++;
@@ -17447,6 +17489,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       U.render();
     }
     function start(opts = {}) {
+      liveCountdownUntil = 0;
       if (state.running)
         return console.warn("[earlyGame] already running");
       if (state.active)
@@ -17487,6 +17530,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       U.render();
     }
     function stop() {
+      liveCountdownUntil = 0;
       if (state.running)
         stopReason = "stopped by you";
       state.running = false;
@@ -17786,14 +17830,6 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     const lastPaused = new Map;
     const TAB = Math.random().toString(36).slice(2);
     const LOCK_KEY = KEY + ".lock", LIVE_KEY = KEY + ".live";
-    const liveFlag = (() => {
-      try {
-        const f = JSON.parse(sstore?.getItem(LIVE_KEY) || "null");
-        return f && Date.now() - f.t < 10 * 60000 ? f : null;
-      } catch {
-        return null;
-      }
-    })();
     const state = {
       running: false,
       active: false,
@@ -18105,17 +18141,9 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
             if (state.unloaded || state.running)
               return;
           }
-          let live = false;
-          if (!U.ui.dryRunSwitch || cfg.liveResume && liveFlag) {
-            live = await Rn.liveCountdown();
-            if (state.unloaded || state.running)
-              return;
-            if (!live && !U.ui.dryRunSwitch)
-              return;
-          }
-          cfg.dryRun = !live;
-          console.log(live ? "[earlyGame] resuming the run from before the reload, LIVE (liveResume)" : "[earlyGame] resuming the run from before the reload (as a DRY RUN: switch to Live in the panel to send again)");
-          Rn.start();
+          cfg.dryRun = false;
+          console.log("[earlyGame] resuming the run from before the reload, LIVE");
+          Rn.start({ dryRun: false });
         }
       })();
     return api;

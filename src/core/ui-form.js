@@ -37,7 +37,7 @@ export function createUiForm({ shell, ledgerApi, toast, state }) {
     const text = h('span');
     const btn = h('button', { type: 'button', onclick: () => onButton?.() }, label);
     const el = h('div', { class: 'idc-note', hidden: true }, text, btn);
-    return { el, set(msg, showBtn = !!onButton) { el.hidden = !msg; setText(text, msg || ''); btn.hidden = !showBtn; } };
+    return { el, set(msg, showBtn = !!onButton, btnLabel) { el.hidden = !msg; setText(text, msg || ''); btn.hidden = !showBtn; if (btnLabel != null) setText(btn, btnLabel); } };
   }
   function disclosure(title, kids, opts = {}) {
     const { open = false, onToggle = null } = /** @type {{ open?: boolean, onToggle?: ((open: boolean) => void) | null }} */ (opts);
@@ -98,6 +98,31 @@ export function createUiForm({ shell, ledgerApi, toast, state }) {
       el, seg: sg, desc,
       sync(text) {
         sg.sync();
+        setText(desc, text ?? describe(get()) ?? '');
+        const m = !Object.is(get(), def);
+        setModified(el, m, 'Reset to ' + defLabel, () => set(def));
+        return m;
+      },
+    };
+  }
+  function selectField(label, opts, o) {
+    const { get, set, def, describe = (/** @type {any} */ _id) => '' } = o;
+    const select = h('select', {
+      class: 'idc-sel',
+      'aria-label': label,
+      onchange: () => {
+        const pick = opts.find((opt) => String(opt.id) === select.value);
+        set(pick ? pick.id : select.value);
+      },
+    }, ...opts.map((opt) => h('option', { value: String(opt.id) }, opt.label)));
+    const desc = h('div', { class: 'idc-desc' });
+    const el = field(label, select, desc);
+    const defLabel = opts.find((opt) => Object.is(opt.id, def))?.label ?? '';
+    return {
+      el, select, desc,
+      sync(text) {
+        const cur = String(get() ?? '');
+        if (select.value !== cur) select.value = cur;
         setText(desc, text ?? describe(get()) ?? '');
         const m = !Object.is(get(), def);
         setModified(el, m, 'Reset to ' + defLabel, () => set(def));
@@ -184,7 +209,7 @@ export function createUiForm({ shell, ledgerApi, toast, state }) {
     ensureStyle, ICONS, group, field, inputBox, createPanel, createChrome, createLogView, togglePanel, onDom,
     fmt, num, short, parseAmount, setOn, setMsg, setTone,
     hero, rowList, stateLine, banner, disclosure,
-    amountField, toggleField, segField, quickPicks, runModeSeg,
+    amountField, toggleField, segField, selectField, quickPicks, runModeSeg,
     settingsTab, planLine, footer, logTab, syncLog, resetSettings,
   };
 }

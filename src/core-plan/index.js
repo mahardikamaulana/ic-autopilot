@@ -138,9 +138,7 @@ export function createCorePlan(core = globalThis.idleCore) {
   try {
     const f = JSON.parse(sstore?.getItem(LIVE_KEY) || 'null');
     if (cfg.liveResume && f && Date.now() - f.t < 10 * 60000) {
-      runner.start({ dryRun: true });
-      cfg.dryRun = true;
-      runner.scheduleResume();
+      runner.start({ dryRun: false });
     }
   } catch {}
   console.log('[corePlan] ready: corePlan.status() reads the stage and conditions; corePlan.start() goes live, corePlan.start({ dryRun: true }) is a dry run');

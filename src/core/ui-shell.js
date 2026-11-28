@@ -55,7 +55,7 @@ export function createUiShell({ hasDom, state, ledgerApi }) {
     el._rst.hidden = !modified;
     if (modified) {
       el._rst.title = hint;
-      el._rst.onclick = () => { onReset(); (el.querySelector('input') || el.querySelector('.idc-seg button[aria-checked="true"]'))?.focus(); };
+      el._rst.onclick = () => { onReset(); (el.querySelector('input, select') || el.querySelector('.idc-seg button[aria-checked="true"]'))?.focus(); };
     }
   }
   function inputBox({ label, prefix, suffix, placeholder = '' }) {

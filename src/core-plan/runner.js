@@ -147,9 +147,11 @@ export function createRunner(core, cfg, { W, store, sstore, KEY, LIVE_KEY, LOCK_
   function cancelResume() { if (resumeTimer) { clearInterval(resumeTimer); resumeTimer = 0; resumeLeft = 0; } }
   function scheduleResume() {
     resumeLeft = cfg.resumeSeconds;
-    ledgerNote('info', 'resuming Live after the reload in ' + resumeLeft + ' s (corePlan.cancelResume() or Alt+Shift+X cancels; it then runs as a dry run)');
+    ledgerNote('info', 'resuming Live after the reload in ' + resumeLeft + ' s (corePlan.cancelResume() or Alt+Shift+X cancels' + (running && cfg.dryRun ? '; it then runs as a dry run' : '; it then stays stopped') + ')');
+    if (!running) step();
     resumeTimer = setInterval(() => {
       if (unloaded) return cancelResume();
+      if (!running && !last?.stage) step();
       if (--resumeLeft > 0) return;
       cancelResume();
       start({ dryRun: false });
@@ -161,6 +163,7 @@ export function createRunner(core, cfg, { W, store, sstore, KEY, LIVE_KEY, LOCK_
   function release(who) { holds.delete(who); }
 
   function start(o = {}) {
+    cancelResume();
     if (running && !(o.dryRun === false && cfg.dryRun)) return status();
     const dry = o.dryRun !== undefined ? !!o.dryRun : cfg.dryRun;
     if (!dry) {
@@ -189,8 +192,9 @@ export function createRunner(core, cfg, { W, store, sstore, KEY, LIVE_KEY, LOCK_
   }
 
   function stop() {
+    cancelResume();
     if (!running) return status();
-    running = false; loopTimer?.(); loopTimer = null; clearLive(); dropLock(); cancelResume();
+    running = false; loopTimer?.(); loopTimer = null; clearLive(); dropLock();
     ledgerNote('info', 'stopped');
     return status();
   }
