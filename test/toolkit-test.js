@@ -1480,15 +1480,28 @@ const loadUt = () => { fresh(); globalThis.autoUtil?._unload?.(); globalThis.aut
       st.subscriptions[0].power = 8;                                                // free is now 2: stalled
       assert.deepStrictEqual([m().waiting, m().need], [6, 12], 'it waits for 6 MW');
       st.groups[4].equipped = 0;
-      assert.strictEqual(m().waiting, 0, 'no machines yet (equipped 0): the game calls it unequipped, it cannot start whatever the power');
+      assert.deepStrictEqual([m().waiting, m().unequipped, m().starved], [0, 6, 0], 'no machines yet (equipped 0): the game calls it unequipped, it cannot start whatever the power');
       st.groups[4].equipped = 3;
-      assert.strictEqual(m().waiting, 6, 'with machines it waits');
+      assert.deepStrictEqual([m().waiting, m().unequipped, m().starved], [6, 0, 0], 'with machines it waits');
+      st.groups[4].work = [{ recipe: smelt.id, runs: 0 }];
+      assert.deepStrictEqual([m().load, m().waiting], [6, 6], 'work row with runs 0 is idle/waiting, not running');
+      st.groups[4].work = [];
       st.stock = { 0: {} };
-      assert.strictEqual(m().waiting, 0, 'no inputs: not waiting for power');
+      assert.deepStrictEqual([m().waiting, m().unequipped, m().starved], [0, 0, 6], 'no inputs: not waiting for power, marked missing inputs');
       st.stock = { 0: Object.fromEntries(smelt.inputs.map((i) => [i.item, i.amount])) };
       st.groups[4].paused = true;
       assert.strictEqual(m().waiting, 0, 'paused: not waiting');
       delete st.groups[4];
+      // Recipe-level water draw (e.g. Grow Grain (Fertilized), recipe 108) counts as waiting when idle and free water < draw.
+      const fertGrain = cat.recipes.find((r) => r.draws?.water > 0);
+      if (fertGrain) {
+        st.subscriptions[0].water = 0;
+        st.groups[4] = run(fertGrain.building, 2, fertGrain.id, 0);
+        st.stock = { 0: Object.fromEntries((fertGrain.inputs ?? []).map((i) => [i.item, i.amount])) };
+        assert.strictEqual(m('water').waiting, fertGrain.draws.water * 2, 'recipe-level water draw waits when idle');
+        delete st.groups[4];
+        st.subscriptions[0].water = 0;
+      }
       // Generation (a coal plant), diurnal generation (solar at night), storage, contracts.
       st.groups[5] = run(COAL_PLANT, 1, 72, 2);                                     // 2 runs x 25 MW
       assert.deepStrictEqual([m().gen, m().need], [50, 6 - 50]);
@@ -1716,6 +1729,16 @@ const loadUt = () => { fresh(); globalThis.autoUtil?._unload?.(); globalThis.aut
       assert.match(ut.status(), /Raised/);
       st.groups = { 1: run(WORKSHOP, 2, chair) };
       st.items[0] = 1000000;
+      // Skipped stalled groups (unequipped / missing inputs) are explained in the Auto status note.
+      st.subscriptions = { 0: { power: 12 } };
+      st.groups = { 1: run(WORKSHOP, 12, chair), 2: run(SMELTER, 3, recOf(SMELTER).id, 0, { equipped: 0 }) };
+      st.stock = { 0: Object.fromEntries(recOf(SMELTER).inputs.map((i) => [i.item, i.amount])) };
+      await ut._step(T0 + 16 * MIN - 2000);
+      assert.match(ut.status(), /Following the load:.*ignored 6 MW unequipped/);
+      st.groups[2].equipped = 3;
+      st.stock = { 0: {} };
+      await ut._step(T0 + 16 * MIN - 1000);
+      assert.match(ut.status(), /Following the load:.*ignored 6 MW missing inputs/);
       // Water works the same way, with its own rate and cap, and region 0 only has the groups of region 0.
       ut.set('water', true);
       st.groups = { 1: run(CHEM, 2, recOf(CHEM).id) };

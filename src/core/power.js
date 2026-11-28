@@ -8,7 +8,7 @@ export const floorDesigns = Object.freeze({
 
 export const POWER_EVENT_TICKS = 14400;
 const POWER_DAY = 28800, POWER_DAYLIGHT = 21600, POWER_NIGHT_PCT = 25, POWER_BILL_TICKS = 1200;
-const INTANGIBLE_ITEMS = new Set([0, 24, 25, 26, 106, 107, 108, 109, 110, 111]);
+const INTANGIBLE_ITEMS = new Set([0, 24, 25, 26, 106, 107, 108, 109, 110, 111, 135]);
 const powerIdx = new WeakMap();
 
 export function bought(util, region, st, contracts, endBy = 0) {
@@ -60,12 +60,13 @@ export function createPowerHelpers({ walk, nowTick, W }) {
     const noRows = !groups.some((g) => g.work != null);
     const stockOf = (item) => (INTANGIBLE_ITEMS.has(item) ? (st.items?.[item] ?? 0) : (st.stock?.[R]?.[item] ?? 0));
     const diurnal = (p) => (((tick % POWER_DAY) + POWER_DAY) % POWER_DAY < POWER_DAYLIGHT ? p : Math.floor(p * POWER_NIGHT_PCT / 100));
+    const hasWork = (g) => (g.work ?? []).some((w) => (w.runs ?? 1) > 0);
     let load = 0, gen = 0, base = 0;
     const dp = (g) => (W.autoModules?.drawsPct?.(g) ?? 100) / 100;
     for (const g of groups) {
       const work = g.work ?? [], bd = bOf.get(g.building), draw = (bd?.draws?.[util] ?? 0) * g.count * dp(g);
       if (bd?.baseload && !g.paused) { load += draw; base += draw; }
-      else if (work.length || (noRows && !g.paused)) load += draw;
+      else if (hasWork(g) || (noRows && !g.paused)) load += draw;
       for (const w of work) {
         const rc = rOf.get(w.recipe);
         if (!rc) continue;
@@ -93,17 +94,20 @@ export function createPowerHelpers({ walk, nowTick, W }) {
     const imported = tick > 0 ? bought(util, region, st, contracts, tick + leadMin * 120) : importedNow;
     const sold = (contracts ?? []).filter((c) => c.utility === util && c.region === region && c.state === 'Active' && c.seller === corp).reduce((a, c) => a + (c.amount ?? 0), 0);
     const free = Math.max(0, have + gen + discharge + imported + lineIn - load - sold - lineOut);
-    let waiting = 0;
+    let waiting = 0, unequipped = 0, starved = 0;
     for (const g of groups) {
-      if (noRows || g.paused || g.equipped === 0 || (g.work ?? []).length || bOf.get(g.building)?.baseload) continue;
-      const draw = (bOf.get(g.building)?.draws?.[util] ?? 0) * g.count * dp(g);
-      if (!(draw > 0) || draw <= free) continue;
+      if (noRows || g.paused || hasWork(g) || bOf.get(g.building)?.baseload) continue;
       const rc = (g.recipe != null && (st.recipes?.[String(g.recipe)] ?? rOf.get(g.recipe))) || null;
-      if (!rc || !(rc.inputs ?? []).every((i) => stockOf(i.item) >= i.amount)) continue;
+      if (!rc) continue;
+      const draw = (bOf.get(g.building)?.draws?.[util] ?? 0) * g.count * dp(g)
+        + (rc.draws?.[util] ?? 0) * g.count * (st.layouts?.[String(g.recipe)]?.fx?.rate ?? 1);
+      if (!(draw > 0) || draw <= free) continue;
+      if (g.equipped === 0) { unequipped += draw; continue; }
+      if (!(rc.inputs ?? []).every((i) => stockOf(i.item) >= i.amount)) { starved += draw; continue; }
       waiting += draw;
     }
     const need = load + sold + lineOut + waiting + charge - gen - discharge - imported - lineIn;
-    return { util, region, have, load, base, free, sold, gen, discharge, charge, mode, imported, ending: importedNow - imported, lineIn, lineOut, waiting, need };
+    return { util, region, have, load, base, free, sold, gen, discharge, charge, mode, imported, ending: importedNow - imported, lineIn, lineOut, waiting, unequipped, starved, need };
   }
 
   return { courierCU, powerPriceMult, powerEvent, bought, powerMeasure };

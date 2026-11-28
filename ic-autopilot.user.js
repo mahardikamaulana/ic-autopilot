@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         IC Autopilot
 // @namespace    idlecorp-toolkit
-// @version      3.0.0
+// @version      3.0.1
 // @author       XPARAD0X
 // @description  Early-game Autopilot, CD Farm (Construction Data by building and demolishing buildings; Auto picks the cheapest source itself), Lab runner (keeps the Manufacturing Labs researching), Auto ship (an "Auto ship" button on every distributor bid), Auto utilities (an "Auto" switch that keeps the power and water subscriptions at what the groups need), Core plan, Keep online (keeps the socket alive while the tab is hidden), Module watch (alerts when a listed module matches a saved filter; never buys) and Auto modules (arranges the modules over the group sockets for the most value) for IdleCorp, each with a panel, menu or switch in the game UI. Everything runs live by default.
 // @homepageURL  https://github.com/mahardikamaulana/ic-autopilot
@@ -592,7 +592,7 @@
   var POWER_DAYLIGHT = 21600;
   var POWER_NIGHT_PCT = 25;
   var POWER_BILL_TICKS = 1200;
-  var INTANGIBLE_ITEMS = new Set([0, 24, 25, 26, 106, 107, 108, 109, 110, 111]);
+  var INTANGIBLE_ITEMS = new Set([0, 24, 25, 26, 106, 107, 108, 109, 110, 111, 135]);
   var powerIdx = new WeakMap;
   function bought(util, region, st, contracts, endBy = 0) {
     const corp = st?.ssi?.corp_id;
@@ -650,6 +650,7 @@
       const noRows = !groups.some((g) => g.work != null);
       const stockOf = (item) => INTANGIBLE_ITEMS.has(item) ? st.items?.[item] ?? 0 : st.stock?.[R]?.[item] ?? 0;
       const diurnal = (p) => (tick % POWER_DAY + POWER_DAY) % POWER_DAY < POWER_DAYLIGHT ? p : Math.floor(p * POWER_NIGHT_PCT / 100);
+      const hasWork = (g) => (g.work ?? []).some((w) => (w.runs ?? 1) > 0);
       let load = 0, gen = 0, base = 0;
       const dp = (g) => (W.autoModules?.drawsPct?.(g) ?? 100) / 100;
       for (const g of groups) {
@@ -657,7 +658,7 @@
         if (bd?.baseload && !g.paused) {
           load += draw;
           base += draw;
-        } else if (work.length || noRows && !g.paused)
+        } else if (hasWork(g) || noRows && !g.paused)
           load += draw;
         for (const w of work) {
           const rc = rOf.get(w.recipe);
@@ -691,20 +692,28 @@
       const imported = tick > 0 ? bought(util, region, st, contracts, tick + leadMin * 120) : importedNow;
       const sold = (contracts ?? []).filter((c) => c.utility === util && c.region === region && c.state === "Active" && c.seller === corp).reduce((a, c) => a + (c.amount ?? 0), 0);
       const free = Math.max(0, have + gen + discharge + imported + lineIn - load - sold - lineOut);
-      let waiting = 0;
+      let waiting = 0, unequipped = 0, starved = 0;
       for (const g of groups) {
-        if (noRows || g.paused || g.equipped === 0 || (g.work ?? []).length || bOf.get(g.building)?.baseload)
-          continue;
-        const draw = (bOf.get(g.building)?.draws?.[util] ?? 0) * g.count * dp(g);
-        if (!(draw > 0) || draw <= free)
+        if (noRows || g.paused || hasWork(g) || bOf.get(g.building)?.baseload)
           continue;
         const rc = g.recipe != null && (st.recipes?.[String(g.recipe)] ?? rOf.get(g.recipe)) || null;
-        if (!rc || !(rc.inputs ?? []).every((i) => stockOf(i.item) >= i.amount))
+        if (!rc)
           continue;
+        const draw = (bOf.get(g.building)?.draws?.[util] ?? 0) * g.count * dp(g) + (rc.draws?.[util] ?? 0) * g.count * (st.layouts?.[String(g.recipe)]?.fx?.rate ?? 1);
+        if (!(draw > 0) || draw <= free)
+          continue;
+        if (g.equipped === 0) {
+          unequipped += draw;
+          continue;
+        }
+        if (!(rc.inputs ?? []).every((i) => stockOf(i.item) >= i.amount)) {
+          starved += draw;
+          continue;
+        }
         waiting += draw;
       }
       const need = load + sold + lineOut + waiting + charge - gen - discharge - imported - lineIn;
-      return { util, region, have, load, base, free, sold, gen, discharge, charge, mode, imported, ending: importedNow - imported, lineIn, lineOut, waiting, need };
+      return { util, region, have, load, base, free, sold, gen, discharge, charge, mode, imported, ending: importedNow - imported, lineIn, lineOut, waiting, unequipped, starved, need };
     }
     return { courierCU, powerPriceMult, powerEvent, bought, powerMeasure };
   }
@@ -7790,13 +7799,19 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       c.retryAt = 0;
       const lowNote = m.need < 0 ? " (surplus " + Math.round(-m.need) + ")" : "";
       const boughtNote = m.imported > 0 ? " + " + m.imported + " " + unit(util) + " bought" : "";
+      const skipped = [];
+      if (m.unequipped > 0)
+        skipped.push(Math.ceil(m.unequipped - 0.000000001) + " " + unit(util) + " unequipped");
+      if (m.starved > 0)
+        skipped.push(Math.ceil(m.starved - 0.000000001) + " " + unit(util) + " missing inputs");
+      const skipNote = skipped.length ? " · ignored " + skipped.join(", ") : "";
       if (d.kind === "broke")
         return { ...row, text: "Needs " + want + " " + unit(util) + " but cash cannot cover the upfront " + usd((want - m.have) * u.rate * mult) + " and the next bill" + (mult > 1 ? " (NPC power x" + mult + ")" : ""), tone: "warn" };
       if (over)
         return { ...row, text: "Needs " + Math.ceil(over) + " " + unit(util) + ", the cap is " + u.max, tone: "warn" };
       if (d.kind === "hold")
-        return { ...row, text: "Holding " + m.have + " " + unit(util) + boughtNote + ": " + d.why, tone: "muted" };
-      return { ...row, text: "Following the load: " + m.have + " " + unit(util) + boughtNote + " for " + Math.max(0, Math.ceil(m.need + m.imported)) + " needed" + lowNote + evNote, tone: "muted" };
+        return { ...row, text: "Holding " + m.have + " " + unit(util) + boughtNote + ": " + d.why + skipNote, tone: "muted" };
+      return { ...row, text: "Following the load: " + m.have + " " + unit(util) + boughtNote + " for " + Math.max(0, Math.ceil(m.need + m.imported)) + " needed" + lowNote + evNote + skipNote, tone: "muted" };
     }
     function ensureLoop() {
       if (anyOn() && !loopTimer && !unloaded) {

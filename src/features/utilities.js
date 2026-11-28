@@ -213,10 +213,14 @@ export function createAutoUtil(core) {
     c.fails = 0; c.retryAt = 0;
     const lowNote = m.need < 0 ? ' (surplus ' + Math.round(-m.need) + ')' : '';
     const boughtNote = m.imported > 0 ? ' + ' + m.imported + ' ' + unit(util) + ' bought' : '';
+    const skipped = [];
+    if (m.unequipped > 0) skipped.push(Math.ceil(m.unequipped - 1e-9) + ' ' + unit(util) + ' unequipped');
+    if (m.starved > 0) skipped.push(Math.ceil(m.starved - 1e-9) + ' ' + unit(util) + ' missing inputs');
+    const skipNote = skipped.length ? ' · ignored ' + skipped.join(', ') : '';
     if (d.kind === 'broke') return { ...row, text: 'Needs ' + want + ' ' + unit(util) + ' but cash cannot cover the upfront ' + usd((want - m.have) * u.rate * mult) + ' and the next bill' + (mult > 1 ? ' (NPC power x' + mult + ')' : ''), tone: 'warn' };
     if (over) return { ...row, text: 'Needs ' + Math.ceil(over) + ' ' + unit(util) + ', the cap is ' + u.max, tone: 'warn' };
-    if (d.kind === 'hold') return { ...row, text: 'Holding ' + m.have + ' ' + unit(util) + boughtNote + ': ' + d.why, tone: 'muted' };
-    return { ...row, text: 'Following the load: ' + m.have + ' ' + unit(util) + boughtNote + ' for ' + Math.max(0, Math.ceil(m.need + m.imported)) + ' needed' + lowNote + evNote, tone: 'muted' };
+    if (d.kind === 'hold') return { ...row, text: 'Holding ' + m.have + ' ' + unit(util) + boughtNote + ': ' + d.why + skipNote, tone: 'muted' };
+    return { ...row, text: 'Following the load: ' + m.have + ' ' + unit(util) + boughtNote + ' for ' + Math.max(0, Math.ceil(m.need + m.imported)) + ' needed' + lowNote + evNote + skipNote, tone: 'muted' };
   }
 
   function ensureLoop() {
