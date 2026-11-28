@@ -10,13 +10,7 @@ const PLAN = path.join(ROOT, '..', 'scripts', 'core-plan');
 const state = JSON.parse(fs.readFileSync(path.join(PLAN, 'state-example.json'), 'utf8'));
 const catalog = JSON.parse(fs.readFileSync(path.join(PLAN, 'catalog-2026-11-24.json'), 'utf8'));
 
-const slice = (file, name) => {
-  const s = fs.readFileSync(path.join(ROOT, 'src', file), 'utf8');
-  return s.slice(s.indexOf('// @@MODULE ' + name), s.indexOf('// @@END ' + name));
-};
-globalThis.idleCore = {};
-(0, eval)(slice('core-math.js', 'core-math'));
-const CM = globalThis.idleCore.coreMath;
+const CM = require('../src/core/math.js');
 
 let failed = 0;
 function t(name, fn) {

@@ -13,8 +13,8 @@ async function load() {
   const eng = await require('./engine.js').load();
   if (!eng) return null;
   const cat = eng.catalog();
-  F.load(['cp-buildout', 'cp-retail', 'utilities', ...(F.full().includes('// @@MODULE cp-expand\n') ? ['cp-expand'] : [])]);
-  if (!globalThis.corePlan._expand) (0, eval)(F.slice(fs.readFileSync(path.join(__dirname, '..', 'src', 'cp-expand.js'), 'utf8'), 'cp-expand'));
+  F.load(['cp-buildout', 'cp-retail', 'utilities', 'cp-expand']);
+  if (!globalThis.corePlan._expand) require('../src/core-plan/directors/expand/index.js').registerExpandDirector(globalThis.corePlan, globalThis.idleCore);
   const cp = globalThis.corePlan, au = globalThis.autoUtil;
   const H = 7200, T0 = 1.8e12;
   const id = (n) => cat.items.find((i) => i.name === n).id;

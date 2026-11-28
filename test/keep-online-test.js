@@ -1,12 +1,7 @@
 // Keep online: the module is loaded from the built userscript and run against a stub document and a stub core.
 //   bun test/keep-online-test.js
 const assert = require('assert');
-const fs = require('fs');
-const path = require('path');
-
-const built = fs.readFileSync(path.join(__dirname, '..', 'ic-autopilot.user.js'), 'utf8');
-const mod = built.slice(built.indexOf('// @@MODULE keep-online'), built.indexOf('// @@END keep-online'));
-assert.ok(mod.length > 500, 'keep-online module found in the built file');
+const { createKeepOnline } = require('../src/features/keep-online.js');
 
 let failed = 0;
 function t(name, fn) {
@@ -41,7 +36,7 @@ function setup({ storedOn } = {}) {
   doc.addEventListener('visibilitychange', () => seen.push(doc.visibilityState));
   return { doc, disk, seen };
 }
-function load() { (0, eval)(mod); }
+function load() { createKeepOnline(globalThis.idleCore); }
 function unload() { globalThis.keepOnline?._unload(); delete globalThis.keepOnline; }
 
 t('on by default: the game reads the tab as visible, the real state stays hidden', () => {

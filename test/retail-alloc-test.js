@@ -1,14 +1,8 @@
 // Headless checks for the retail allocator (src/core-retail-alloc.js, scripts/retail-optimizer-plan.md B1/B2). Each case names its binding constraint.
 //   bun test/retail-alloc-test.js
 
-const fs = require('fs');
-const path = require('path');
 const assert = require('assert');
-
-const s = fs.readFileSync(path.join(__dirname, '..', 'src', 'core-retail-alloc.js'), 'utf8');
-globalThis.idleCore = {};
-(0, eval)(s.slice(s.indexOf('// @@MODULE retail-alloc'), s.indexOf('// @@END retail-alloc')));
-const retailAlloc = globalThis.idleCore.retailAlloc;
+const { retailAlloc } = require('../src/core/retail-alloc.js');
 
 let failed = 0;
 function t(name, fn) {

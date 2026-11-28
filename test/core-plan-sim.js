@@ -8,7 +8,8 @@ const assert = require('assert');
 const board = JSON.parse(fs.readFileSync(path.join(__dirname, 'live-board.json'), 'utf8'));
 const full = require('./cp-fixtures').full();   // CP_FROM_SRC=1 reads src/*.js
 const slice = (name) => full.slice(full.indexOf('// @@MODULE ' + name), full.indexOf('// @@END ' + name));
-const SRCS = ['core', 'pacer', 'planner', 'core-math', 'core-plan'].map(slice).join('\n');
+const legacyCore = full.includes('// @@MODULE core\n');
+const SRCS = legacyCore ? ['core', 'pacer', 'planner', 'core-math', 'core-plan'].map(slice).join('\n') : '';
 
 let failed = 0;
 const quietLog = console.log, quietWarn = console.warn;
@@ -55,7 +56,13 @@ function load(extra = '') {
   globalThis.idleCore?._unload?.();
   globalThis.corePlan?._unload?.();
   globalThis.idleCore = undefined; globalThis.corePlan = undefined; globalThis.earlyGame = undefined; globalThis.cdFarm = undefined;
-  (0, eval)(SRCS + '\n' + extra);
+  if (legacyCore) {
+    (0, eval)(SRCS + '\n' + extra);
+  } else {
+    const c = require('../src/core/index.js').createCore();
+    require('../src/core-plan/index.js').createCorePlan(c);
+    if (extra) (0, eval)(extra);
+  }
   const core = globalThis.idleCore;
   core.tune.pollMs = 5; core.tune.steadyMs = 50;
   return { core, cp: globalThis.corePlan };
@@ -613,7 +620,8 @@ const fastPacer = () => ({ beforeCommand: async () => { }, noteConfirm() { }, no
     // The reloaded page is a new script: nothing from the old copy runs _unload() (load() would).
     world(stageA());
     globalThis.idleCore = undefined; globalThis.corePlan = undefined; globalThis.earlyGame = undefined; globalThis.cdFarm = undefined;
-    (0, eval)(SRCS);
+    if (legacyCore) (0, eval)(SRCS);
+    else { const c = require('../src/core/index.js').createCore(); require('../src/core-plan/index.js').createCorePlan(c); }
     const cp = globalThis.corePlan;
     cp._setPacer(fastPacer());
     cp.start({ dryRun: false });

@@ -4,16 +4,14 @@ const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
 
-const full = fs.readFileSync(path.join(__dirname, '..', 'ic-autopilot.user.js'), 'utf8');
-const slice = (m) => full.slice(full.indexOf('// @@MODULE ' + m), full.indexOf('// @@END ' + m));
-const src = slice('core') + '\n' + slice('planner') + '\n' + full.slice(full.indexOf('// @@MODULE early-game'));
 const board = JSON.parse(fs.readFileSync(path.join(__dirname, 'live-board.json'), 'utf8'));
 const floor = JSON.parse(fs.readFileSync(path.join(__dirname, 'floor-state.json'), 'utf8'));
 board.catalog.machines = floor.machines; board.catalog.belts = floor.belts;
 
 function load() {
   globalThis.earlyGame = undefined; globalThis.idleCore?._unload?.(); globalThis.idleCore = undefined;
-  (0, eval)(src);
+  const c = require('../src/core/index.js').createCore();
+  require('../src/autopilot/index.js').createEarlyGame(c);
   return globalThis.earlyGame;
 }
 const ap = load(), k = ap._core;

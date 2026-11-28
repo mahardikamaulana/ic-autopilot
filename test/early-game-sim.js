@@ -25,14 +25,18 @@ board.catalog.belts = floorState.belts;
 // The merged userscript holds the shared core, CD Farm, then Autopilot; the sim runs the core and the Autopilot module.
 const full = fs.readFileSync(process.env.IC_BUILD || path.join(__dirname, '..', 'ic-autopilot.user.js'), 'utf8');   // IC_BUILD: test/drift.js runs another build
 const trace = [];   // IC_TRACE=<file>: every decision, for test/drift.js
-const coreSrc = full.slice(full.indexOf('// @@MODULE core'), full.indexOf('// @@END core'));
-const src = coreSrc + '\n' + full.slice(full.indexOf('// @@MODULE early-game'));
+const legacyCore = full.includes('// @@MODULE core\n');
+const legacyAp = full.includes('// @@MODULE early-game');
+const coreSrc = legacyCore ? full.slice(full.indexOf('// @@MODULE core'), full.indexOf('// @@END core')) : '';
+const apSrc = legacyAp ? full.slice(full.indexOf('// @@MODULE early-game')) : '';
 
 function run(scenario, HOURS, quiet) {
   globalThis.earlyGame = undefined;
   globalThis.idleCore?._unload?.();
   globalThis.idleCore = undefined;
-  (0, eval)(src);
+  if (legacyCore) (0, eval)(coreSrc + '\n' + apSrc);
+  else if (legacyAp) { require('../src/core/index.js').createCore(); (0, eval)(apSrc); }
+  else { const c = require('../src/core/index.js').createCore(); require('../src/autopilot/index.js').createEarlyGame(c); }
   if (!globalThis.earlyGame) throw new Error('Autopilot module failed to load (see the "[IdleCorp] Autopilot failed to load" error above)');
   const core = globalThis.earlyGame._core;
   const C = core.normalize(board.catalog);

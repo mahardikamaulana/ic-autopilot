@@ -2,19 +2,12 @@
 // breaker and the measure statistics. Injected clock, sleep and seeded rng, no real time.
 //   bun test/pacer-test.js
 
-const fs = require('fs');
-const path = require('path');
 const assert = require('assert');
+const { createCore } = require('../src/core/index.js');
 
-const srcDir = path.join(__dirname, '..', 'src');
-const slice = (files, name) => {
-  const s = [].concat(files).map((file) => fs.readFileSync(path.join(srcDir, file), 'utf8')).join('\n');
-  return s.slice(s.indexOf('// @@MODULE ' + name), s.indexOf('// @@END ' + name));
-};
 globalThis.idleCore?._unload?.();
 globalThis.idleCore = undefined;
-(0, eval)(slice(['core-1.js', 'core-2.js', 'core-form.js', 'core-plans.js', 'core-3.js'], 'core') + '\n' + slice('pacer.js', 'pacer'));
-const core = globalThis.idleCore;
+const core = createCore();
 const { measure } = core;
 
 let failed = 0;

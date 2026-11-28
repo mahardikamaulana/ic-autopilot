@@ -12,12 +12,10 @@ const cat = F.board.catalog;
 const B = (n) => F.B(n, cat), I = (n) => F.I(n, cat), Rc = (n) => F.Rc(n, cat);
 
 // cp-expand from the built script once build.js lists it, else straight from src (so it tests before it is registered)
-const BUILT = F.full().includes('// @@MODULE cp-expand\n');
-const evalSrc = () => { if (!globalThis.corePlan._expand) (0, eval)(F.slice(fs.readFileSync(path.join(__dirname, '..', 'src', 'cp-expand.js'), 'utf8'), 'cp-expand')); };
-const MODS = ['cp-buildout', 'cp-retail', ...(BUILT ? ['cp-expand'] : [])];
+const MODS = ['cp-buildout', 'cp-retail', 'cp-expand'];
 function loadExpand() {
   F.load(MODS);
-  evalSrc();
+  if (!globalThis.corePlan._expand) require('../src/core-plan/directors/expand/index.js').registerExpandDirector(globalThis.corePlan, globalThis.idleCore);
   return globalThis.corePlan;
 }
 // The corp: the live snapshot with the store materials in stock (its Kiln is paused by hand) and the courier ready.
@@ -304,7 +302,6 @@ const fresh = () => { for (const k of Object.keys(disk._disk)) delete disk._disk
   await F.t('abort on mismatch, live Core plan on the fake socket (it drops BuyCharter): one send, then STOPPED; no resend while Core plan keeps stepping', async () => {
     fresh();
     const { w } = F.boot(corp(), { modules: MODS, retail: FX.retail, catalog: cat });
-    evalSrc();
     const live = globalThis.corePlan;
     Object.assign(live.cfg, { expand: 'auto', dir_buildout: false, dir_retail: false, unlocks: false, land: false, confirmMs: 150, intervalMs: 30 });
     live.start({ dryRun: false });

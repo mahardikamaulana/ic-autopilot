@@ -85,7 +85,17 @@ function cfgDump(out) {
   const full = F.full();
   const lines = [];
   const plain = (x) => JSON.stringify(x, (_, v) => (typeof v === 'function' ? undefined : v === Infinity ? 'Infinity' : v));
-  (0, eval)(full.slice(full.indexOf('// @@MODULE core'), full.indexOf('// @@END core')) + '\n' + full.slice(full.indexOf('// @@MODULE early-game')));
+  const legacyAp = full.includes('// @@MODULE early-game');
+  const apSrc = legacyAp ? full.slice(full.indexOf('// @@MODULE early-game')) : '';
+  if (full.includes('// @@MODULE core\n')) {
+    (0, eval)(full.slice(full.indexOf('// @@MODULE core'), full.indexOf('// @@END core')) + '\n' + apSrc);
+  } else if (legacyAp) {
+    require('../src/core/index.js').createCore();
+    (0, eval)(apSrc);
+  } else {
+    const core = require('../src/core/index.js').createCore();
+    require('../src/autopilot/index.js').createEarlyGame(core);
+  }
   lines.push('earlyGame ' + plain(globalThis.earlyGame.exportCfg()));
   globalThis.earlyGame._unload?.();
   F.load(['cp-buildout', 'cp-retail', 'cp-expand', 'cp-lab', 'cp-ladder', 'cp-cadence', 'cp-endgame']);

@@ -10,9 +10,7 @@ const stageB = JSON.parse(fs.readFileSync(path.join(__dirname, 'live-stageB.json
 // CP_FROM_SRC=1 reads src/*.js in build.js PARTS order instead of the built file (so several people can test without racing bun build.js).
 const full = () => {
   if (process.env.IC_BUILD) return fs.readFileSync(process.env.IC_BUILD, 'utf8');   // test/drift.js: another build
-  if (!process.env.CP_FROM_SRC) return fs.readFileSync(path.join(__dirname, '..', 'ic-autopilot.user.js'), 'utf8');
-  const parts = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'build.js'), 'utf8').match(/const PARTS = (\[[^\]]*\])/)[1].replace(/'/g, '"'));
-  return parts.map((p) => fs.readFileSync(path.join(__dirname, '..', 'src', p), 'utf8')).join('');
+  return fs.readFileSync(path.join(__dirname, '..', 'ic-autopilot.user.js'), 'utf8');
 };
 const slice = (src, name) => {
   const a = src.indexOf('// @@MODULE ' + name + '\n'), b = src.indexOf('// @@END ' + name);
@@ -135,14 +133,40 @@ const mem = (disk = {}) => ({ getItem: (k) => disk[k] ?? null, setItem: (k, v) =
 const fastPacer = () => ({ beforeCommand: async () => {}, noteConfirm() {}, noteResult() {} });
 
 function clean() {
-  globalThis.corePlan?._unload?.(); globalThis.idleCore?._unload?.();
-  for (const k of ['idleCore', 'corePlan', 'earlyGame', 'cdFarm', 'labRunner', 'autoSell', 'autoUtil']) globalThis[k] = undefined;
+  for (const k of ['autoModules', 'moduleWatch', 'autoUtil', 'autoWithdraw', 'autoSell', 'labRunner', 'cdFarm', 'keepOnline', 'corePlan', 'earlyGame', 'idleCore']) {
+    globalThis[k]?._unload?.();
+    globalThis[k] = undefined;
+  }
 }
 // Pure load (no fake game): for the view / decide tests.
+const CORE_MODS = new Set(['core', 'pacer', 'planner', 'retail-alloc', 'core-math', 'core-plan']);
+const FEATURE_BOOT = {
+  'cd-farm': (c) => require('../src/features/cd-farm/index.js').createCdFarm(c),
+  lab: (c) => require('../src/features/lab/index.js').createLabRunner(c),
+  autosell: (c) => require('../src/features/autosell/index.js').createAutoSell(c),
+  autowithdraw: (c) => require('../src/features/autowithdraw.js').createAutoWithdraw(c),
+  utilities: (c) => require('../src/features/utilities.js').createAutoUtil(c),
+  'keep-online': (c) => require('../src/features/keep-online.js').createKeepOnline(c),
+  'module-watch': (c) => require('../src/features/module-watch.js').createModuleWatch(c),
+  'auto-modules': (c) => require('../src/features/auto-modules.js').createAutoModules(c),
+};
 function load(modules = []) {
   clean();
   const src = full();
-  (0, eval)([...BASE, ...modules].map((m) => slice(src, m)).join('\n'));
+  const legacyCore = src.includes('// @@MODULE core\n');
+  if (legacyCore) {
+    (0, eval)([...BASE, ...modules].map((m) => slice(src, m)).join('\n'));
+  } else {
+    const core = require('../src/core/index.js').createCore();
+    const cp = require('../src/core-plan/index.js').createCorePlan(core);
+    const { DIRECTOR_BOOT } = require('../src/core-plan/directors/index.js');
+    const list = [...BASE.filter((m) => !CORE_MODS.has(m)), ...modules];
+    for (const m of list) {
+      if (FEATURE_BOOT[m]) FEATURE_BOOT[m](core);
+      else if (DIRECTOR_BOOT[m]) DIRECTOR_BOOT[m](cp, core);
+      else (0, eval)(slice(src, m));
+    }
+  }
   const core = globalThis.idleCore;
   core.tune.pollMs = 5; core.tune.steadyMs = 50;
   globalThis.corePlan._setPacer(fastPacer());

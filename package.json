@@ -6,6 +6,7 @@
   "scripts": {
     "build": "bun build.js",
     "check": "bun build.js --check",
+    "typecheck": "bunx -p typescript tsc --noEmit -p jsconfig.json",
     "release": "bun build.js --bump",
     "test": "bun test/run-all.js --all",
     "test:fast": "bun test/run-all.js --fast --all",

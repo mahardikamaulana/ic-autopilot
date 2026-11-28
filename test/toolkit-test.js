@@ -9,13 +9,13 @@ const path = require('path');
 const assert = require('assert');
 
 const board = JSON.parse(fs.readFileSync(path.join(__dirname, 'live-board.json'), 'utf8'));
-const full = fs.readFileSync(path.join(__dirname, '..', 'ic-autopilot.user.js'), 'utf8');
-const coreSrc = full.slice(full.indexOf('// @@MODULE core'), full.indexOf('// @@END core'));
-const apSrc = full.slice(full.indexOf('// @@MODULE early-game'));
-const labSrc = full.slice(full.indexOf('// @@MODULE lab'), full.indexOf('// @@END lab'));
-const asSrc = full.slice(full.indexOf('// @@MODULE autosell'), full.indexOf('// @@END autosell'));
-const awSrc = full.slice(full.indexOf('// @@MODULE autowithdraw'), full.indexOf('// @@END autowithdraw'));
-const cdSrc = full.slice(full.indexOf('// @@END core-math'), full.indexOf('// @@MODULE lab'));   // CD Farm has no module markers: it sits between core-math and lab
+const bootCore = () => require('../src/core/index.js').createCore();
+const bootLab = (c) => require('../src/features/lab/index.js').createLabRunner(c);
+const bootAutoSell = (c) => require('../src/features/autosell/index.js').createAutoSell(c);
+const bootAutoWithdraw = (c) => require('../src/features/autowithdraw.js').createAutoWithdraw(c);
+const bootAutoUtil = (c) => require('../src/features/utilities.js').createAutoUtil(c);
+const bootCdFarm = (c) => require('../src/features/cd-farm/index.js').createCdFarm(c);
+const bootEarlyGame = (c) => require('../src/autopilot/index.js').createEarlyGame(c);
 
 let failed = 0;
 const quietLog = console.log, quietWarn = console.warn;
@@ -37,7 +37,7 @@ const fresh = () => { globalThis.idleCore?._unload?.(); globalThis.labRunner?._u
 
 function loadBoth() {
   fresh();
-  (0, eval)(coreSrc + '\n' + labSrc + '\n' + apSrc);
+  const c = bootCore(); bootLab(c); bootEarlyGame(c);
   return { core: globalThis.idleCore, ap: globalThis.earlyGame, lab: globalThis.labRunner };
 }
 function baseState() {
@@ -186,7 +186,7 @@ function labState({ labs = { 0: 1 }, make = ['Planks', 'Iron Sheet', 'Wooden Fra
 
   await t('UI kit: exported without a DOM, toast + ledger.restore are safe, kinds and Undo accepted', () => {
     fresh();
-    (0, eval)(coreSrc);
+    bootCore();
     const core = globalThis.idleCore;
     for (const k of ['group', 'field', 'inputBox', 'createPanel', 'createChrome', 'createLogView', 'ensureStyle', 'hero', 'rowList', 'stateLine', 'banner', 'disclosure', 'amountField', 'toggleField', 'segField', 'quickPicks', 'runModeSeg', 'settingsTab', 'footer', 'logTab', 'syncLog', 'resetSettings']) assert.strictEqual(typeof core.ui[k], 'function', 'ui.' + k);
     core.toast('plain'); core.toast('kind', 'error'); core.toast('undo', { kind: 'success', undo() { } });
@@ -208,7 +208,7 @@ function labState({ labs = { 0: 1 }, make = ['Planks', 'Iron Sheet', 'Wooden Fra
     const fiber = { get memoizedState() { walks++; return { memoizedState: { current: ws }, next: { memoizedState: st, next: null } }; }, memoizedProps: null, child: null, sibling: null };
     const root = { __reactContainer$x: fiber };
     globalThis.document = { body: {}, getElementById: (id) => (id === 'root' ? root : null), title: 'x' };
-    (0, eval)(coreSrc);
+    bootCore();
     const core = globalThis.idleCore;
     try {
       const a = core.walk(), b = core.walk();
@@ -235,7 +235,7 @@ function labState({ labs = { 0: 1 }, make = ['Planks', 'Iron Sheet', 'Wooden Fra
     // Hold back long timers the way a hidden tab does: anything over 1 s never fires on its own here.
     const realST = globalThis.setTimeout;
     globalThis.setTimeout = (fn, ms, ...a) => realST(fn, ms > 1000 ? 1e9 : ms, ...a);
-    (0, eval)(coreSrc);
+    bootCore();
     const core = globalThis.idleCore;
     try {
       core.walk(true);
@@ -280,7 +280,7 @@ function labState({ labs = { 0: 1 }, make = ['Planks', 'Iron Sheet', 'Wooden Fra
       return { ws, ordersHook };
     }
     globalThis.__deals = board.deals.filter((d) => d.region === 0); globalThis.__catalog = board.catalog;
-    const load = () => { fresh(); (0, eval)(coreSrc + '\n' + apSrc); const ap = globalThis.earlyGame; ap.cfg.floorUpgrades = false; return { ap, core: globalThis.idleCore }; };
+    const load = () => { fresh(); bootCore(); bootEarlyGame(globalThis.idleCore); const ap = globalThis.earlyGame; ap.cfg.floorUpgrades = false; return { ap, core: globalThis.idleCore }; };
     const unload = () => { globalThis.earlyGame?._unload(); globalThis.idleCore?._unload(); globalThis.idleCore = undefined; globalThis.earlyGame = undefined; };
     try {
       // 1. Goods tab already open when we attach (its filter went out in onopen, unseen): the game's store decides.
@@ -391,7 +391,7 @@ function labState({ labs = { 0: 1 }, make = ['Planks', 'Iron Sheet', 'Wooden Fra
     const root = { __reactContainer$x: fiber };
     const el = () => ({ append() { }, remove() { }, addEventListener() { }, setAttribute() { }, style: {}, classList: { toggle() { } } });
     globalThis.document = { body: el(), head: el(), title: 'game', getElementById: (id) => (id === 'root' ? root : null), createElement: el, querySelector: () => null, hidden: true };
-    (0, eval)(coreSrc + '\n' + apSrc);
+    bootCore(); bootEarlyGame(globalThis.idleCore);
     const ap = globalThis.earlyGame;
     ap.cfg.jitterMinMs = 0; ap.cfg.jitterMaxMs = 0; ap.cfg.intervalMs = 40; ap.cfg.timeoutMs = 300;
     try {
@@ -455,7 +455,7 @@ function labState({ labs = { 0: 1 }, make = ['Planks', 'Iron Sheet', 'Wooden Fra
     const root = { __reactContainer$x: fiber };
     const el = () => ({ append() { }, remove() { }, addEventListener() { }, setAttribute() { }, style: {}, classList: { toggle() { } } });
     globalThis.document = { body: el(), head: el(), title: 'game', getElementById: (id) => (id === 'root' ? root : null), createElement: el, querySelector: () => null, hidden: true };
-    (0, eval)(coreSrc + '\n' + apSrc);
+    bootCore(); bootEarlyGame(globalThis.idleCore);
     const ap = globalThis.earlyGame, core = globalThis.idleCore;
     ap.cfg.jitterMinMs = 0; ap.cfg.jitterMaxMs = 0; ap.cfg.intervalMs = 40; ap.cfg.timeoutMs = 3000;
     core.ledger.clear();
@@ -488,13 +488,13 @@ function labState({ labs = { 0: 1 }, make = ['Planks', 'Iron Sheet', 'Wooden Fra
     globalThis.document = { body: el(), head: el(), title: 'game', getElementById: () => null, createElement: el, querySelector: () => null, hidden: true };
     let old = null, ap = null;
     try {
-      (0, eval)(coreSrc + '\n' + apSrc);
+      bootCore(); bootEarlyGame(globalThis.idleCore);
       old = globalThis.earlyGame;
       old.start({ dryRun: true });                    // the old tab: its loop holds the lock
       assert.ok(old.running && disk['earlyGame.v2.lock'], 'the old tab holds the lock');
       dispatchEvent(new Event('pagehide'));           // a reload: the browser says the page is going
       fresh();                                        // the reloaded page is a new script; the old copy never gets _unload()
-      (0, eval)(coreSrc + '\n' + apSrc);
+      bootCore(); bootEarlyGame(globalThis.idleCore);
       ap = globalThis.earlyGame;
       ap.start({ dryRun: true });
       assert.ok(ap.running, 'the reloaded tab did not start (the old tab still holds the lock)');
@@ -773,7 +773,7 @@ function labState({ labs = { 0: 1 }, make = ['Planks', 'Iron Sheet', 'Wooden Fra
       }
     }
     labPage(st, FakeWS);
-    (0, eval)(coreSrc + '\n' + labSrc);
+    bootLab(bootCore());
     const lab = globalThis.labRunner, core = globalThis.idleCore;
     labFast(lab);
     core.ledger.clear();
@@ -845,7 +845,7 @@ function labState({ labs = { 0: 1 }, make = ['Planks', 'Iron Sheet', 'Wooden Fra
     const sent = [];
     class FakeWS { constructor() { this.readyState = 1; } addEventListener() { } removeEventListener() { } send(m) { sent.push(JSON.parse(m)); } }   // never applies anything
     const { props } = labPage(st, FakeWS);
-    (0, eval)(coreSrc + '\n' + labSrc);
+    bootLab(bootCore());
     const lab = globalThis.labRunner, core = globalThis.idleCore;
     labFast(lab, { timeoutMs: 250, dryRun: false });
     core.ledger.clear();
@@ -920,7 +920,7 @@ function labState({ labs = { 0: 1 }, make = ['Planks', 'Iron Sheet', 'Wooden Fra
     fresh();
     const disk = {};
     globalThis.localStorage = { getItem: (k) => disk[k] ?? null, setItem: (k, v) => { disk[k] = String(v); }, removeItem: (k) => { delete disk[k]; } };
-    const reload = () => { fresh(); (0, eval)(coreSrc + '\n' + labSrc); return globalThis.labRunner; };
+    const reload = () => { fresh(); bootLab(bootCore()); return globalThis.labRunner; };
     try {
       let lab = reload();
       lab.importCfg({ cfg: { mode: 'list', tierMode: 3, mdReserve: 777, list: [{ product: PLANKS, focus: 1, tier: 2, junk: 'x' }] } });
@@ -950,7 +950,7 @@ function labState({ labs = { 0: 1 }, make = ['Planks', 'Iron Sheet', 'Wooden Fra
   const asJob = (over = {}) => ({ deal: 1, item: COTTON, region: 0, unit: 150, left: null, sold: 0, keep: 0, fullLoads: false, expiresAt: 5000, fails: 0, retryAt: 0, ...over });
 
   await t('Auto ship: a job sends one free courier load, and waits for stock, the courier, a full load, or the game\'s own auto-ship', () => {
-    const { as } = (() => { fresh(); globalThis.autoSell?._unload?.(); (0, eval)(coreSrc + '\n' + asSrc); return { as: globalThis.autoSell }; })();
+    const { as } = (() => { fresh(); globalThis.autoSell?._unload?.(); bootAutoSell(bootCore()); return { as: globalThis.autoSell }; })();
     try {
       const d = as._decide;
       let v = d(asJob(), asBase());
@@ -972,7 +972,7 @@ function labState({ labs = { 0: 1 }, make = ['Planks', 'Iron Sheet', 'Wooden Fra
   });
 
   await t('core.courierCU / core.powerPriceMult: capacity upgrades and the NPC power event, with safe fallbacks', () => {
-    fresh(); (0, eval)(coreSrc);
+    fresh(); bootCore();
     const core = globalThis.idleCore;
     try {
       assert.strictEqual(core.courierCU(), 10000, 'no game state: the base allowance');
@@ -997,7 +997,7 @@ function labState({ labs = { 0: 1 }, make = ['Planks', 'Iron Sheet', 'Wooden Fra
   });
 
   await t('Auto ship: replacement bids rank by money per courier run, the load counts courier upgrades, and keep is at least what Autopilot reserves', () => {
-    fresh(); (0, eval)(coreSrc + '\n' + asSrc);
+    fresh(); bootAutoSell(bootCore());
     const as = globalThis.autoSell, d = as._decide;
     try {
       // Bid 1 is gone. Bid 2 pays more per unit but wants 10; bid 3 pays 150 for a full run: bid 3 is worth more per run.
@@ -1026,7 +1026,7 @@ function labState({ labs = { 0: 1 }, make = ['Planks', 'Iron Sheet', 'Wooden Fra
   });
 
   await t('Auto ship: a job ends when the target is reached (or after 24 h with no bid), moves to the best open bid when its own is gone, and never ends because the board is not loaded', () => {
-    fresh(); (0, eval)(coreSrc + '\n' + asSrc);
+    fresh(); bootAutoSell(bootCore());
     const as = globalThis.autoSell, d = as._decide;
     try {
       const IRON = itemId('Iron Sheet');
@@ -1104,7 +1104,7 @@ function labState({ labs = { 0: 1 }, make = ['Planks', 'Iron Sheet', 'Wooden Fra
     const fiber = root.__reactContainer$x;
     fiber.memoizedState.next.next = { memoizedState: deals, next: null };
     void props;
-    (0, eval)(coreSrc + '\n' + asSrc);
+    bootAutoSell(bootCore());
     const as = globalThis.autoSell, core = globalThis.idleCore;
     Object.assign(as.cfg, { cycleMs: 40, confirmMs: 3000, jitterMs: 0 });   // wide: a slow machine must not read as "not confirmed"
     core.ledger.clear();
@@ -1133,7 +1133,7 @@ function labState({ labs = { 0: 1 }, make = ['Planks', 'Iron Sheet', 'Wooden Fra
       assert.deepStrictEqual(JSON.parse(disk['autoSell.v1']).jobs.map((x) => x.deal), [8]);
       as._unload();
       globalThis.autoSell = undefined;
-      (0, eval)(asSrc);
+      bootAutoSell(core);
       assert.deepStrictEqual(globalThis.autoSell.jobs().map((x) => x.deal), [8], 'resumed from the save');
       // Stop-all (Alt+Shift+X) stops every job.
       assert.deepStrictEqual(core.stopAll('test'), ['Auto ship']);
@@ -1168,7 +1168,7 @@ function labState({ labs = { 0: 1 }, make = ['Planks', 'Iron Sheet', 'Wooden Fra
     }
     labPage(st, FakeWS);
     globalThis.document.getElementById('root').__reactContainer$x.memoizedState.next.next = { memoizedState: deals, next: null };
-    (0, eval)(coreSrc + '\n' + asSrc);
+    bootAutoSell(bootCore());
     let as = globalThis.autoSell;
     const core = globalThis.idleCore;
     const timing = { cycleMs: 40, confirmMs: 3000, jitterMs: 0 };
@@ -1188,7 +1188,7 @@ function labState({ labs = { 0: 1 }, make = ['Planks', 'Iron Sheet', 'Wooden Fra
       assert.deepStrictEqual([saved().length, saved()[0].deal, saved()[0].from, saved()[0].waitSince, saved()[0].unit0], [1, 12, 7, 0, 150]);
       // A reload resumes the job on the new bid.
       as._unload(); globalThis.autoSell = undefined;
-      (0, eval)(asSrc);
+      bootAutoSell(core);
       as = globalThis.autoSell;
       Object.assign(as.cfg, timing);
       assert.deepStrictEqual(as.jobs().map((x) => [x.deal, x.sold]), [[12, cottonLoad]], 'resumed on the new bid');
@@ -1235,7 +1235,7 @@ function labState({ labs = { 0: 1 }, make = ['Planks', 'Iron Sheet', 'Wooden Fra
     const listeners = [];
     class FakeWS { constructor() { this.readyState = 1; } addEventListener(_t, f) { listeners.push(f); } removeEventListener() { } send() { } }
     labPage(st, FakeWS);
-    (0, eval)(coreSrc);
+    bootCore();
     const core = globalThis.idleCore;
     try {
       core.walk(true);
@@ -1257,7 +1257,7 @@ function labState({ labs = { 0: 1 }, make = ['Planks', 'Iron Sheet', 'Wooden Fra
     const sent = [];
     class FakeWS { constructor() { this.readyState = 1; } addEventListener() { } removeEventListener() { } send(m) { sent.push(JSON.parse(m)); } }   // applies nothing
     labPage(st, FakeWS);
-    (0, eval)(coreSrc + '\n' + labSrc);
+    bootLab(bootCore());
     const lab = globalThis.labRunner, core = globalThis.idleCore;
     labFast(lab);
     try {
@@ -1284,7 +1284,7 @@ function labState({ labs = { 0: 1 }, make = ['Planks', 'Iron Sheet', 'Wooden Fra
     class FakeWS { constructor() { this.readyState = 1; } addEventListener() { } removeEventListener() { } send() { } }
     labPage(st, FakeWS);
     globalThis.document.getElementById('root').__reactContainer$x.memoizedState.next.next = { memoizedState: deals, next: null };
-    (0, eval)(coreSrc + '\n' + asSrc);
+    bootAutoSell(bootCore());
     let as = globalThis.autoSell;
     const core = globalThis.idleCore;
     const timing = { cycleMs: 40, confirmMs: 3000, jitterMs: 0 };
@@ -1317,7 +1317,7 @@ function labState({ labs = { 0: 1 }, make = ['Planks', 'Iron Sheet', 'Wooden Fra
       assert.deepStrictEqual([saved()[0].deal, saved()[0].unit0], [35, 200], 'persisted');
       // A reload keeps unit0.
       as._unload(); globalThis.autoSell = undefined;
-      (0, eval)(asSrc);
+      bootAutoSell(core);
       as = globalThis.autoSell;
       Object.assign(as.cfg, timing);
       assert.deepStrictEqual(as.jobs().map((x) => x.deal), [35], 'resumed on the moved bid');
@@ -1344,7 +1344,7 @@ function labState({ labs = { 0: 1 }, make = ['Planks', 'Iron Sheet', 'Wooden Fra
     class FakeWS { constructor() { this.readyState = 1; } addEventListener() { } removeEventListener() { } send(m) { sent.push(JSON.parse(m)); } }   // applies nothing
     labPage(st, FakeWS);
     globalThis.document.getElementById('root').__reactContainer$x.memoizedState.next.next = { memoizedState: deals, next: null };
-    (0, eval)(coreSrc + '\n' + asSrc);
+    bootAutoSell(bootCore());
     const as = globalThis.autoSell, core = globalThis.idleCore;
     Object.assign(as.cfg, { cycleMs: 30, confirmMs: 60, jitterMs: 0, backoffMs: 5 });
     core.ledger.clear();
@@ -1394,7 +1394,7 @@ function labState({ labs = { 0: 1 }, make = ['Planks', 'Iron Sheet', 'Wooden Fra
     globalThis.localStorage = { getItem: (k) => disk[k] ?? null, setItem: (k, v) => { disk[k] = v; } };
     labPage(st, FakeWS);
     globalThis.document.getElementById('root').__reactContainer$x.memoizedState.next.next = { memoizedState: deals, next: null };
-    (0, eval)(coreSrc + '\n' + asSrc);
+    bootAutoSell(bootCore());
     const as = globalThis.autoSell, core = globalThis.idleCore;
     Object.assign(as.cfg, { cycleMs: 40, confirmMs: 3000, jitterMs: 0 });   // wide: a slow machine must not read as "not confirmed"
     core.ledger.clear();
@@ -1424,7 +1424,7 @@ function labState({ labs = { 0: 1 }, make = ['Planks', 'Iron Sheet', 'Wooden Fra
       assert.deepStrictEqual([savedJob.revenue, savedJob.cogs, savedJob.lot], [before.revenue, before.cost, 0], 'revenue, cost and the open lot are saved (the whole lot was sent, so none is left open)');
       as._unload(); globalThis.autoSell = undefined;
       disk['autoSell.v1'] = JSON.stringify({ jobs: [...JSON.parse(disk['autoSell.v1']).jobs, { deal: 6, item: COTTON, region: 0, unit: 150, left: null, sold: 12, keep: 0, fullLoads: false, expiresAt: 5000 }] });
-      (0, eval)(asSrc);
+      bootAutoSell(core);
       const as2 = globalThis.autoSell;
       Object.assign(as2.cfg, { cycleMs: 40, confirmMs: 3000, jitterMs: 0 });
       const back = as2.jobs().find((x) => x.deal === 5);
@@ -1448,8 +1448,7 @@ function labState({ labs = { 0: 1 }, make = ['Planks', 'Iron Sheet', 'Wooden Fra
   });
 
   // ---- Auto utilities (autoUtil): the grid service / waterworks subscription follows the load ------------------------------
-  const utSrc = () => { const f = require('fs').readFileSync(path.join(__dirname, '..', 'ic-autopilot.user.js'), 'utf8'); return f.slice(f.indexOf('// @@MODULE utilities'), f.indexOf('// @@END utilities')); };
-  const loadUt = () => { fresh(); globalThis.autoUtil?._unload?.(); globalThis.autoUtil = undefined; (0, eval)(coreSrc + '\n' + utSrc()); return { ut: globalThis.autoUtil, core: globalThis.idleCore }; };
+const loadUt = () => { fresh(); globalThis.autoUtil?._unload?.(); globalThis.autoUtil = undefined; const core = bootCore(); return { ut: bootAutoUtil(core), core }; };
   const unloadUt = () => { globalThis.autoUtil?._unload(); globalThis.idleCore?._unload(); globalThis.idleCore = undefined; globalThis.autoUtil = undefined; globalThis.earlyGame = undefined; delete globalThis.document; delete globalThis.WebSocket; delete globalThis.localStorage; };
   const recOf = (building) => board.catalog.recipes.find((r) => r.building === building && !r.generates);
   const WORKSHOP = 8, SMELTER = 5, CHEM = 24, PUMP = 34, COAL_PLANT = 19, SOLAR = 20, BATTERY = 21;
@@ -1646,7 +1645,7 @@ function labState({ labs = { 0: 1 }, make = ['Planks', 'Iron Sheet', 'Wooden Fra
     }
     const { props } = labPage(st, FakeWS);
     props.contracts = [];
-    (0, eval)(coreSrc + '\n' + utSrc());
+    bootAutoUtil(bootCore());
     const ut = globalThis.autoUtil, core = globalThis.idleCore;
     Object.assign(ut.cfg, { confirmMs: 3000, backoffMs: 0, cycleMs: 1e9 });       // the test drives the steps itself, with its own clock
     core.ledger.clear();
@@ -1729,7 +1728,7 @@ function labState({ labs = { 0: 1 }, make = ['Planks', 'Iron Sheet', 'Wooden Fra
       // Saved, and restored by the next load.
       assert.deepStrictEqual(JSON.parse(disk['autoUtil.v1']).power.on, true);
       ut._unload(); globalThis.autoUtil = undefined;
-      (0, eval)(utSrc());
+      bootAutoUtil(core);
       assert.deepStrictEqual([globalThis.autoUtil.conf.power.on, globalThis.autoUtil.conf.water.on], [true, true], 'switches survive a reload');
       // Stop-all (Alt+Shift+X) switches both off.
       assert.ok(core.stopAll().includes('Auto utilities'));
@@ -1770,7 +1769,7 @@ function labState({ labs = { 0: 1 }, make = ['Planks', 'Iron Sheet', 'Wooden Fra
     }
     const { props } = labPage(st, FakeWS);
     props.contracts = [];
-    (0, eval)(coreSrc + '\n' + utSrc());
+    bootAutoUtil(bootCore());
     const ut = globalThis.autoUtil, core = globalThis.idleCore;
     Object.assign(ut.cfg, { confirmMs: 3000, backoffMs: 0, cycleMs: 1e9 });
     const T0 = 1e12, MIN = 60000;
@@ -1864,7 +1863,7 @@ function labState({ labs = { 0: 1 }, make = ['Planks', 'Iron Sheet', 'Wooden Fra
   await t('CD Farm rates().spendH: net dollars spent in the last 60 min, across runs (Core plan E5 adds it to the cash trend)', () => {
     const { core } = loadBoth();
     globalThis.window = globalThis; globalThis.document = { querySelector: () => null, getElementById: () => null };
-    (0, eval)(cdSrc);
+    bootCdFarm(core);
     const cf = globalThis.cdFarm, H = 3600000, T0 = 1e12, spendH = (now) => cf.rates(null, now).spendH;
     cf._newRun(); cf.stats.spent = 500; cf._sample(T0);                       // run 1: $500
     cf._newRun(); cf.stats.spent = 300; cf._sample(T0 + 10 * 60000);          // run 2 (stats reset): $300
@@ -1977,7 +1976,7 @@ function labState({ labs = { 0: 1 }, make = ['Planks', 'Iron Sheet', 'Wooden Fra
   });
 
   await t('Auto withdraw: only free Exchange units (minus Auto-deliver dues and keep), one courier load, waits for the courier', () => {
-    fresh(); (0, eval)(coreSrc + '\n' + awSrc);
+    fresh(); bootAutoWithdraw(bootCore());
     const aw = globalThis.autoWithdraw, d = aw._decide;
     try {
       const catalog = { items: [{ id: 7, name: 'Wood', cargo_weight: 1 }] };

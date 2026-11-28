@@ -7,7 +7,7 @@
 //   bun test/run-all.js --ok-lines=f # also write every "ok" line of every job, sorted, to f (to diff two runs)
 //   bun test/run-all.js --list       # job names with their estimated seconds
 // A job is a command plus the files it depends on. Its pass is cached in test/.cache.json by a hash of those
-// files, so touching src/planner.js re-runs the planner job and everything that loads the built script, not the rest.
+// files, so touching src/core/planner.js only re-runs jobs that transitively import it (and UI jobs if rebuilt).
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -19,30 +19,62 @@ const BUILT = 'ic-autopilot.user.js';
 const BOARD = [T('live-board.json'), T('floor-state.json')];
 const BROWSER_CAP = 4;                      // Chrome pages compete for CPU: more than this makes timing checks flaky
 
+const transpiler = new Bun.Transpiler({ loader: 'js' });
+const depCache = new Map();
+function resolveRel(fromAbs, spec) {
+  const raw = path.resolve(path.dirname(fromAbs), spec);
+  for (const cand of [raw, raw + '.js', raw + '.json', path.join(raw, 'index.js')]) {
+    try { if (fs.statSync(cand).isFile()) return cand; } catch {}
+  }
+  return null;
+}
+function collectDeps(entryRel) {
+  const start = path.normalize(entryRel);
+  if (depCache.has(start)) return depCache.get(start);
+  const seen = new Set();
+  const walk = (rel) => {
+    if (seen.has(rel)) return;
+    seen.add(rel);
+    if (!rel.endsWith('.js')) return;
+    const abs = path.join(ROOT, rel);
+    let src;
+    try { src = fs.readFileSync(abs, 'utf8'); } catch { return; }
+    for (const { path: spec } of transpiler.scanImports(src)) {
+      if (!spec.startsWith('.')) continue;
+      const hit = resolveRel(abs, spec);
+      if (hit) walk(path.relative(ROOT, hit));
+    }
+  };
+  walk(start);
+  const list = [...seen];
+  depCache.set(start, list);
+  return list;
+}
+
 // est = seconds on an 8-core laptop (longest first keeps the critical path short).
 const J = [];
 const add = (name, cmd, inputs, est, heavy = false) => J.push({ name, cmd, inputs, est, heavy });
 const SH = ['chrome', 'cdfarm', 'lab', 'utilities', 'modules', 'narrow', 'docked', 'motion', 'handoff', 'auto-a', 'auto-b', 'auto-c'];
 const UI_EST = { chrome: 8, cdfarm: 10, lab: 8, utilities: 4, modules: 4, narrow: 2, docked: 3, motion: 2, handoff: 45, 'auto-a': 7, 'auto-b': 10, 'auto-c': 7 };
-for (const s of SH) add('ui:' + s, ['bun', T('ui-harness.js'), 'check', s], [BUILT, T('ui-harness.js'), ...BOARD, T('live-stageB.json')], UI_EST[s], true);
-for (let k = 0; k < 3; k++) add('toolkit:' + k, ['bun', T('toolkit-test.js'), '--shard=' + k + '/3'], [BUILT, T('toolkit-test.js'), ...BOARD], 4);
-for (const s of ['rich', 'live', 'chaos', 'nobooster', 'cdfarm']) add('sim:' + s, ['bun', T('early-game-sim.js'), s, '44'], [BUILT, T('early-game-sim.js'), ...BOARD], 2);
-add('pacer', ['bun', T('pacer-test.js')], ['src/core-1.js', 'src/core-2.js', 'src/core-form.js', 'src/core-plans.js', 'src/core-3.js', 'src/pacer.js', T('pacer-test.js')], 1);
-add('sim:coreplan', ['bun', T('core-plan-sim.js')], [BUILT, T('core-plan-sim.js'), T('live-board.json')], 6);
-for (const m of ['cp-buildout', 'cp-retail', 'cp-lab', 'cp-ladder', 'cp-cadence', 'cp-endgame']) add(m, ['bun', T(m + '-test.js')], [BUILT, T(m + '-test.js'), T('cp-fixtures.js'), T('live-board.json'), T('live-stageB.json')], 4);
-add('core-math', ['bun', T('core-math-test.js')], ['src/core-math.js', T('core-math-test.js'), '../scripts/core-plan/my-plan.js', '../scripts/core-plan/state-example.json', '../scripts/core-plan/catalog-2026-11-22.json'], 2);
-add('autopilot-anycorp', ['bun', T('autopilot-anycorp-test.js')], [BUILT, T('autopilot-anycorp-test.js'), ...BOARD], 2);
-add('planner', ['bun', T('planner-test.js')], ['src/core-1.js', 'src/core-2.js', 'src/core-form.js', 'src/core-plans.js', 'src/core-3.js', 'src/planner.js', T('planner-test.js'), ...BOARD], 1);
-add('keep-online', ['bun', T('keep-online-test.js')], [BUILT, T('keep-online-test.js')], 1);
-add('engine-power', ['bun', T('engine-power-test.js')], [BUILT, T('engine-power-test.js'), T('engine.js'), T('cp-fixtures.js'), T('live-2026-11-28.json')], 6);   // real engine wasm; skips offline
+for (const s of SH) add('ui:' + s, ['bun', T('ui-harness.js'), 'check', s], [BUILT, ...collectDeps(T('ui-harness.js')), ...BOARD, T('live-stageB.json')], UI_EST[s], true);
+for (let k = 0; k < 3; k++) add('toolkit:' + k, ['bun', T('toolkit-test.js'), '--shard=' + k + '/3'], [...collectDeps(T('toolkit-test.js')), ...BOARD], 4);
+for (const s of ['rich', 'live', 'chaos', 'nobooster', 'cdfarm']) add('sim:' + s, ['bun', T('early-game-sim.js'), s, '44'], [...collectDeps(T('early-game-sim.js')), ...BOARD], 2);
+add('pacer', ['bun', T('pacer-test.js')], collectDeps(T('pacer-test.js')), 1);
+add('sim:coreplan', ['bun', T('core-plan-sim.js')], [...collectDeps(T('core-plan-sim.js')), T('live-board.json')], 6);
+for (const m of ['cp-buildout', 'cp-retail', 'cp-lab', 'cp-ladder', 'cp-cadence', 'cp-endgame']) add(m, ['bun', T(m + '-test.js')], [...collectDeps(T(m + '-test.js')), T('live-board.json'), T('live-stageB.json')], 4);
+add('core-math', ['bun', T('core-math-test.js')], [...collectDeps(T('core-math-test.js')), '../scripts/core-plan/my-plan.js', '../scripts/core-plan/state-example.json', '../scripts/core-plan/catalog-2026-11-22.json'], 2);
+add('autopilot-anycorp', ['bun', T('autopilot-anycorp-test.js')], [...collectDeps(T('autopilot-anycorp-test.js')), ...BOARD], 2);
+add('planner', ['bun', T('planner-test.js')], [...collectDeps(T('planner-test.js')), ...BOARD], 1);
+add('keep-online', ['bun', T('keep-online-test.js')], collectDeps(T('keep-online-test.js')), 1);
+add('engine-power', ['bun', T('engine-power-test.js')], [...collectDeps(T('engine-power-test.js')), T('live-2026-11-28.json')], 6);   // real engine wasm; skips offline
 // real engine wasm, one job per scenario (static 4 h, churn 8 h, reserve 10 h, board 9 h, pool 2 h); skips offline
-for (const [sc, est] of [['static', 10], ['churn', 18], ['reserve', 22], ['board', 20], ['pool', 5], ['rival', 10], ['adopt', 20], ['convert', 20]]) add('engine-retail:' + sc, ['bun', T('engine-retail-test.js'), sc], [BUILT, T('engine-retail-test.js'), T('engine.js'), T('cp-fixtures.js'), T('live-2026-11-28.json')], est);
-add('cp-expand', ['bun', T('cp-expand-test.js')], [BUILT, path.join('src', 'cp-expand.js'), T('cp-expand-test.js'), T('cp-fixtures.js'), T('live-board.json'), T('live-2026-11-28.json')], 4);
-for (const [sc, est] of [['golden', 40], ['phase1', 40], ['phase2', 120]]) add('engine-region:' + sc, ['bun', T('engine-region-test.js'), sc], [BUILT, path.join('src', 'cp-expand.js'), T('engine-region-test.js'), T('engine-region.js'), T('golden-heartland.json'), T('engine.js'), T('cp-fixtures.js'), T('live-2026-11-28.json'), T('live-stageB.json')], est);   // real engine wasm; skips offline
-add('engine-expand', ['bun', T('engine-expand-test.js')], [BUILT, path.join('src', 'cp-expand.js'), T('engine-expand-test.js'), T('engine.js'), T('cp-fixtures.js'), T('live-2026-11-28.json')], 15);   // real engine wasm; skips offline
-add('retail-alloc', ['bun', T('retail-alloc-test.js')], ['src/core-retail-alloc.js', T('retail-alloc-test.js')], 1);
-add('module-watch', ['bun', T('module-watch-test.js')], [BUILT, T('module-watch-test.js')], 1);
-add('auto-modules', ['bun', T('auto-modules-test.js')], [BUILT, T('auto-modules-test.js'), T('engine.js'), T('cp-fixtures.js'), T('live-2026-11-28.json')], 2);   // real engine wasm; skips offline
+for (const [sc, est] of [['static', 10], ['churn', 18], ['reserve', 22], ['board', 20], ['pool', 5], ['rival', 10], ['adopt', 20], ['convert', 20]]) add('engine-retail:' + sc, ['bun', T('engine-retail-test.js'), sc], [...collectDeps(T('engine-retail-test.js')), T('live-2026-11-28.json')], est);
+add('cp-expand', ['bun', T('cp-expand-test.js')], [...collectDeps(T('cp-expand-test.js')), T('live-board.json'), T('live-2026-11-28.json')], 4);
+for (const [sc, est] of [['golden', 40], ['phase1', 40], ['phase2', 120]]) add('engine-region:' + sc, ['bun', T('engine-region-test.js'), sc], [...collectDeps(T('engine-region-test.js')), T('golden-heartland.json'), T('live-2026-11-28.json'), T('live-stageB.json')], est);   // real engine wasm; skips offline
+add('engine-expand', ['bun', T('engine-expand-test.js')], [...collectDeps(T('engine-expand-test.js')), T('live-2026-11-28.json')], 15);   // real engine wasm; skips offline
+add('retail-alloc', ['bun', T('retail-alloc-test.js')], collectDeps(T('retail-alloc-test.js')), 1);
+add('module-watch', ['bun', T('module-watch-test.js')], collectDeps(T('module-watch-test.js')), 1);
+add('auto-modules', ['bun', T('auto-modules-test.js')], [...collectDeps(T('auto-modules-test.js')), T('live-2026-11-28.json')], 2);   // real engine wasm; skips offline
 const argv = process.argv.slice(2);
 const flag = (n) => argv.includes('--' + n);
 const val = (n) => (argv.find((a) => a.startsWith('--' + n + '=')) || '').slice(n.length + 3);

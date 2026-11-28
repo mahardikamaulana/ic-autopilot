@@ -1,12 +1,7 @@
 // Module watch: the module is loaded from the built userscript and run against a stub core (no game, no DOM).
 //   bun test/module-watch-test.js
 const assert = require('assert');
-const fs = require('fs');
-const path = require('path');
-
-const built = fs.readFileSync(path.join(__dirname, '..', 'ic-autopilot.user.js'), 'utf8');
-const mod = built.slice(built.indexOf('// @@MODULE module-watch'), built.indexOf('// @@END module-watch'));
-assert.ok(mod.length > 500, 'module-watch module found in the built file');
+const { createModuleWatch } = require('../src/features/module-watch.js');
 
 let failed = 0;
 const t = (name, fn) => {
@@ -47,7 +42,7 @@ function setup({ corp = 1, tick = 1000, pathname = '/', disk = {}, sockOpen = tr
   const feed = (msg) => { for (const fn of [...frames]) fn(msg); };
   return { sent, notes, toasts, feed, sock, disk };
 }
-function load() { (0, eval)(mod); return globalThis.moduleWatch; }
+function load() { return createModuleWatch(globalThis.idleCore); }
 function unload() { globalThis.moduleWatch?._unload(); delete globalThis.moduleWatch; }
 
 // A module as the game lists it: overclock, six quirks (Mythic), Twinned at 12%.

@@ -13,8 +13,8 @@ const FX = require('./live-2026-11-28.json');
 
 // cp-expand from the built script when build.js lists it, else straight from src (so it tests before it is registered)
 function loadExpand(mods) {
-  F.load([...mods, ...(F.full().includes('// @@MODULE cp-expand\n') ? ['cp-expand'] : [])]);
-  if (!globalThis.corePlan._expand) (0, eval)(F.slice(fs.readFileSync(path.join(__dirname, '..', 'src', 'cp-expand.js'), 'utf8'), 'cp-expand'));
+  F.load([...mods, 'cp-expand']);
+  if (!globalThis.corePlan._expand) require('../src/core-plan/directors/expand/index.js').registerExpandDirector(globalThis.corePlan, globalThis.idleCore);
   return globalThis.corePlan;
 }
 

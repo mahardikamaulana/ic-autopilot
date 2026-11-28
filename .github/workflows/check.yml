@@ -10,5 +10,6 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       # the built userscript must match src/ (it is what auto-update serves)
       - run: bun build.js --check
+      - run: bun run typecheck
       - run: bun test/toolkit-test.js
       - run: bun test/early-game-sim.js all 44

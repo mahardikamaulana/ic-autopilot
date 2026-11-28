@@ -15,8 +15,8 @@ If you ran an older copy of this toolkit (including the separate `cd-farm` and `
 | Path | What |
 |---|---|
 | `ic-autopilot.user.js` | **Built file, committed.** This is what auto-update downloads. Never edit it by hand. |
-| `src/` | The sources: `header.js` (metadata, version), `core-*.js` (with `core-plans.js`: the plan presets and the shared condition library), `cd-farm-*.js`, `lab-*.js`, `autosell-*.js`, `autowithdraw.js`, `utilities.js`, `core-plan-*.js`, `cp-buildout-*.js`, `cp-cadence-*.js`, `autopilot-*.js` (a module split into numbered fragments continues the same closure) |
-| `build.js` | Joins `src/` into the userscript |
+| `src/` | ES modules: `header.js` (metadata, version), `index.js` (entry point), `core/` (shared runtime, `plans.js` presets, condition library, UI shell), `features/` (`cd-farm/`, `lab/`, `autosell/`, `autowithdraw.js`, `utilities.js`, `keep-online.js`, `module-watch.js`, `auto-modules.js`), `core-plan/` (plus `directors/`), `autopilot/`, `types.d.ts`, `env.d.ts` |
+| `build.js` | Bundles `src/index.js` + `src/header.js` with `Bun.build` into `ic-autopilot.user.js` |
 | `test/` | Offline sim, headless tests, browser UI harness, saved game board used by them |
 
 ## Auto utilities
@@ -44,6 +44,9 @@ Needs [bun](https://bun.sh).
 ```sh
 bun build.js                     # build ic-autopilot.user.js from src/
 bun build.js --check             # fails if the built file is out of date
+bun run typecheck                # JSDoc type check via tsc + jsconfig.json
+bun run test                     # full parallel suite (headless tests + browser UI checks)
+bun run test:fast                # headless tests only (no Chrome/Playwright)
 bun test/toolkit-test.js         # headless checks (core, Lab, Auto ship, Auto utilities, Autopilot guards)
 bun test/early-game-sim.js all 44   # offline early-game simulation, every scenario
 bun test/ui-harness.js check     # browser checks (Playwright + local Chrome; set PLAYWRIGHT_PATH / CHROME_PATH if needed)
@@ -52,9 +55,9 @@ IC_BASE=<old ic-autopilot.user.js> bun test/drift.js   # diffs every decision of
 
 ## Plan presets
 
-A plan is data, in `src/core-plans.js`: what to unlock, build, assign and sell, in what order, with which numbers and conditions. Autopilot plays a preset's `early` part (unlock order, phases, plan-done condition, target rows, assignment, its ordered rule list, sell and booster settings, defaults). Core plan plays its `core` part (start conditions, stages, end conditions, unlocks, land rule, director order, director settings and tables). Both evaluate conditions with one library (`core.plans.check`). A new plan is one more entry in `PLAN_LIST`; it shows up under Settings > Plan. Today there is one, **Xeraphire Plan**. A preset change applies fully after a reload.
+A plan is data, in `src/core/plans.js`: what to unlock, build, assign and sell, in what order, with which numbers and conditions. Autopilot plays a preset's `early` part (unlock order, phases, plan-done condition, target rows, assignment, its ordered rule list, sell and booster settings, defaults). Core plan plays its `core` part (start conditions, stages, end conditions, unlocks, land rule, director order, director settings and tables). Both evaluate conditions with one library (`core.plans.check`). A new plan is one more entry in `PLAN_LIST`; it shows up under Settings > Plan. Today there is one, **Xeraphire Plan**. A preset change applies fully after a reload.
 
-The tests and the sim read the built file, so build first.
+Browser UI checks (`bun test/ui-harness.js`) load the built `ic-autopilot.user.js`, so run `bun build.js` after source edits; headless tests import `src/` directly.
 
 ## Release
 
