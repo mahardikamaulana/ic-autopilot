@@ -93,24 +93,233 @@ export function registerEndgameDirector(cp, core) {
     return null;
   }
 
-  function refineryStep(v, b, t, cost, preOk) {
-    if (b == null) return { wait: 'manual: no building named Refinery' };
-    if (v.unlocked('Refinery')) return { wait: 'Refinery unlocked' };
+  function techStep(v, name, b, t, cost, preOk) {
+    if (b == null) return { wait: 'manual: no building named ' + name };
+    if (v.unlocked(name)) return { wait: name + ' unlocked' };
     const proto = v.bld(b).build_items ?? [];
     const lack = proto.filter((i) => stockOf(v, i.item) < i.amount);
-    const why = 'Refinery';
-    if (v.research?.building === b) return { wait: why + ': research running' };
-    if (!preOk) return { wait: why + ': needs Oil Rig first' };
-    if (v.research) return { wait: why + ': research slot busy' };
-    if (v.cd < cost) return { wait: why + ': ' + num(v.cd) + ' / ' + num(cost) + ' CD' };
-    if (lack.length) return { wait: why + ': need ' + lack.map((i) => Math.ceil(i.amount - stockOf(v, i.item)) + ' more ' + itemName(v, i.item)).join(', ') };
+    if (v.research?.building === b) return { wait: name + ': research running' };
+    if ((v.st.research_queue ?? []).some((q) => q?.building === b)) return { wait: name + ': research queued' };
+    if (!preOk) return { wait: name + ': needs ' + (v.C.buildings[t?.requires]?.name ?? 'prereq') + ' first' };
+    if (v.research) return { wait: name + ': research slot busy' };
+    if (v.cd < cost) return { wait: name + ': ' + num(v.cd) + ' / ' + num(cost) + ' CD' };
+    if (lack.length) return { wait: name + ': need ' + lack.map((i) => Math.ceil(i.amount - stockOf(v, i.item)) + ' more ' + itemName(v, i.item)).join(', ') };
     return {
       action: {
         id: 'tech:' + b,
-        text: 'unlock Refinery (' + num(cost) + ' CD + ' + proto.map((i) => i.amount + ' ' + itemName(v, i.item)).join(', ') + ')',
-        steps: [{ msg: { type: 'StartTech', building: b, region: REGION }, until: (x) => x.research?.building === b || x.unlocked('Refinery') }],
+        text: 'unlock ' + name + ' (' + num(cost) + ' CD' + (proto.length ? ' + ' + proto.map((i) => i.amount + ' ' + itemName(v, i.item)).join(', ') : '') + ')',
+        steps: [{ msg: { type: 'StartTech', building: b, region: REGION }, until: (x) => x.research?.building === b || x.unlocked(name) }],
       },
     };
+  }
+
+  function solveChain(v, targetRate = 1) {
+    const sc = ET.scale;
+    if (!sc) return [];
+    const rootId = v.idR(sc.recipe);
+    const rootR = rootId != null ? v.C.recipes[rootId] : null;
+    if (!rootR) return [];
+    const makerOf = {};
+    for (const r of Object.values(v.C.recipes)) {
+      const out = r.outputs?.[0]?.item;
+      if (out != null && makerOf[out] == null) makerOf[out] = r;
+    }
+    const rootItem = rootR.outputs?.[0]?.item;
+    if (rootItem != null) makerOf[rootItem] = rootR;
+
+    const demand = {};
+    const order = [];
+    const seen = new Set();
+    function visit(itemId, qtyPerHr) {
+      demand[itemId] = (demand[itemId] ?? 0) + qtyPerHr;
+      const r = makerOf[itemId];
+      if (!r) return;
+      const outAmt = r.outputs.find((o) => o.item === itemId)?.amount || 1;
+      const runsPerHr = qtyPerHr / outAmt;
+      for (const inp of r.inputs ?? []) visit(inp.item, runsPerHr * inp.amount);
+      if (!seen.has(r.id)) {
+        seen.add(r.id);
+        order.push({ r, itemId });
+      }
+    }
+    if (rootItem != null) visit(rootItem, targetRate);
+
+    return order.map(({ r, itemId }) => {
+      const b = r.building;
+      const bd = v.bld(b);
+      const bn = bd.name;
+      const rn = r.name;
+      const qtyPerHr = demand[itemId] ?? 0;
+      const outAmt = r.outputs.find((o) => o.item === itemId)?.amount || 1;
+      const floorSpec = sc.floors?.[rn] ?? sc.floors?.[bn] ?? null;
+      const rate = v.st.layouts?.[r.id]?.fx?.rate ?? floorSpec?.rate ?? 1;
+      const perBldH = (7200 / r.ticks) * outAmt * rate;
+      const want = Math.max(1, Math.ceil(qtyPerHr / perBldH - 1e-9));
+      const have = groupsOn(v, b, r.id).reduce((a, g) => a + g.count, 0);
+      return {
+        b, bn, r, rn, item: v.C.items[itemId]?.name ?? 'item ' + itemId, itemId,
+        qtyPerHr, floorSpec, rate, perBldH, want, have, acres: want * (bd.acres ?? 1),
+      };
+    });
+  }
+
+  function fixedNonChainAcres(v, chainNodes) {
+    const chainKeys = new Set(chainNodes.map((n) => n.b + ':' + n.r.id));
+    const reclaimIds = new Set((ET.scale?.reclaimRecipes ?? []).map((rn) => v.idR(rn)).filter((id) => id != null));
+    let fixed = 0;
+    for (const g of v.groups) {
+      if (!(g.count > 0)) continue;
+      if (g.recipe != null && (chainKeys.has(g.building + ':' + g.recipe) || reclaimIds.has(g.recipe))) continue;
+      fixed += g.count * (v.bld(g.building).acres ?? 1);
+    }
+    return fixed;
+  }
+
+  function maxTier(v) {
+    let best = 1;
+    for (let t = 1; t <= 50; t++) {
+      const nodes = solveChain(v, t);
+      if (!nodes.length) break;
+      const needAcres = nodes.reduce((a, n) => a + n.acres, 0) + fixedNonChainAcres(v, nodes);
+      if (needAcres <= ACRE_CAP - cfg.bufferAcres) best = t;
+      else break;
+    }
+    return best;
+  }
+
+  function reclaimStep(v, needAcres, nodes) {
+    const needPool = new Set(nodes.filter((n) => n.have < n.want).map((n) => n.b));
+    for (const [bs, count] of Object.entries(v.pool)) {
+      const b = +bs;
+      if (!(count > 0) || needPool.has(b)) continue;
+      const p0 = count, bn = v.bld(b).name;
+      return {
+        action: {
+          id: 'eg:demolish:' + b + ':' + p0,
+          text: 'endgame: demolish 1 pool ' + bn + ' to free ' + v.bld(b).acres + ' acre(s)',
+          steps: [{ msg: { type: 'DemolishBuilding', building: b, amount: 1, region: REGION }, until: (x) => (x.pool[b] ?? 0) <= p0 - 1 }],
+        },
+      };
+    }
+    for (const rn of ET.scale?.reclaimRecipes ?? []) {
+      const rId = v.idR(rn);
+      if (rId == null) continue;
+      const g = v.groups.find((x) => x.recipe === rId && x.count > 0);
+      if (!g) continue;
+      const c0 = g.count, bn = v.bld(g.building).name;
+      return {
+        action: {
+          id: 'eg:unassign:' + g.id + ':' + c0,
+          text: 'endgame: unassign 1 ' + bn + ' from ' + (g.name || rn) + ' to reclaim acres',
+          steps: [{ msg: { type: 'UnassignBuildings', group: g.id, amount: 1 }, until: (x) => (x.groups.find((y) => y.id === g.id)?.count ?? 0) <= c0 - 1 }],
+        },
+      };
+    }
+    for (const n of nodes) {
+      if (n.have <= n.want) continue;
+      const g = groupsOn(v, n.b, n.r.id).sort((a, z) => a.count - z.count)[0];
+      if (!g) continue;
+      const c0 = g.count;
+      return {
+        action: {
+          id: 'eg:unassign:' + g.id + ':' + c0,
+          text: 'endgame: unassign 1 surplus ' + n.bn + ' from ' + n.rn + ' to reclaim acres',
+          steps: [{ msg: { type: 'UnassignBuildings', group: g.id, amount: 1 }, until: (x) => (x.groups.find((y) => y.id === g.id)?.count ?? 0) <= c0 - 1 }],
+        },
+      };
+    }
+    return { wait: 'Heartland at cap (' + ACRE_CAP + ' acres): need ' + needAcres + ' acre(s) and no reclaimable buildings left' };
+  }
+
+  function scaleDecide(v, ctx, out, checklist) {
+    const sc = ET.scale;
+    let unlockWait = null;
+    for (const name of sc.unlocks ?? []) {
+      if (v.unlocked(name)) continue;
+      const b = v.idB(name), t = b == null ? null : v.N.techs.find((x) => x.building === b);
+      const cost = t?.cost ?? (name === 'Refinery' ? cp._refineryCd : 0);
+      const preOk = !t?.requires || !!v.st.unlocked_buildings?.includes(t.requires);
+      if (b != null && v.research?.building !== b && !(v.st.research_queue ?? []).some((q) => q?.building === b) && !out.cdNeed) {
+        out.cdNeed = { b, name, cd: cost, prereqsMet: preOk, note: preOk ? '' : 'needs ' + (v.C.buildings[t?.requires]?.name ?? 'prereq') + ' first' };
+      }
+      const r = techStep(v, name, b, t, cost, preOk);
+      if (r.action) return { ...r, readout: { checklist } };
+      if (!unlockWait) unlockWait = r;
+    }
+
+    if (!v.unlocked('Refinery')) {
+      for (const step of [
+        () => plantStep(v, ctx),
+        () => buildStep(v, ctx, 'Mine', 'Mine Copper Ore', MINES_PER_SMELTER * SMELTERS, { key: 'mineX3', label: 'x3 merge floor' }),
+        () => buildStep(v, ctx, 'Smelter', 'Draw Copper Wire', SMELTERS, { key: 'smeltX3', label: 'Smelt x3 floor' }),
+        () => gateStep(v, ctx),
+      ]) {
+        const r = step();
+        if (r) return { ...r, readout: { checklist } };
+      }
+      return { ...(unlockWait ?? { wait: 'Refinery: waiting' }), readout: { checklist } };
+    }
+
+    const resumeGate = gateStep(v, ctx, 'off');
+    if (resumeGate) return { ...resumeGate, readout: { checklist } };
+
+    const maxT = maxTier(v);
+    let targetT = 1;
+    let nodes = solveChain(v, targetT);
+    while (targetT < maxT && nodes.length && nodes.every((n) => n.have >= n.want)) {
+      targetT++;
+      nodes = solveChain(v, targetT);
+    }
+    const builtNodes = nodes.filter((n) => n.have >= n.want).length;
+    const readout = { checklist, scale: { product: sc.product, targetRate: targetT, maxRate: maxT, built: builtNodes, total: nodes.length } };
+
+    let skippedLocked = false;
+    for (const node of nodes) {
+      if (!v.unlocked(node.bn)) { skippedLocked = true; continue; }
+      const bare = v.groups.find((g) => g.building === node.b && g.count > 0 && g.recipe == null && g.name === node.rn);
+      if (bare) return { action: setRecipe(v, bare, node.r), readout };
+      if (node.have >= node.want) continue;
+
+      const label = node.bn + ' (' + node.rn + ') ' + (node.have + 1) + '/' + node.want;
+      if (node.floorSpec && !v.st.layouts?.[node.r.id] && node.have === 0) {
+        const obj = cp._floorObj(node.floorSpec.key);
+        if (obj) {
+          return {
+            ...cp._floorAction(ctx, 'endgame', node.r.id, node.r, obj, label + ': the server did not apply the ' + node.floorSpec.label, { id: 'eg:floor:' + node.r.id, text: 'endgame: apply the ' + node.floorSpec.label + ' to ' + node.rn + ' (before its first ' + node.bn + ')' }),
+            readout,
+          };
+        }
+      }
+      if ((v.pool[node.b] ?? 0) > 0) {
+        const g = groupsOn(v, node.b, node.r.id).sort((a, z) => z.count - a.count)[0];
+        if (g) {
+          const c0 = g.count;
+          return {
+            action: {
+              id: 'eg:assign:' + node.b + ':' + g.id,
+              text: 'endgame: assign 1 ' + node.bn + ' from pool to ' + node.rn,
+              steps: [{ msg: { type: 'AssignBuildings', group: g.id, amount: 1 }, until: (x) => (x.groups.find((y) => y.id === g.id)?.count ?? 0) >= c0 + 1 }],
+            },
+            readout,
+          };
+        }
+        const ids = new Set(v.groups.map((x) => x.id));
+        return {
+          action: {
+            id: 'eg:group:' + node.b + ':' + node.r.id,
+            text: 'endgame: create group "' + node.rn + '" from pool ' + node.bn,
+            steps: [{ msg: { type: 'CreateGroup', building: node.b, amount: 1, name: node.rn, region: REGION }, until: (x) => x.groups.some((y) => !ids.has(y.id) && y.building === node.b) }],
+          },
+          readout,
+        };
+      }
+      const acresShort = Math.max(0, cfg.bufferAcres + v.bld(node.b).acres - v.freeAcres);
+      if (v.acresOwned + acresShort > ACRE_CAP) return { ...reclaimStep(v, acresShort, nodes), readout };
+      return { ...buyStep(v, ctx, node.bn, node.r, label), readout };
+    }
+
+    if (skippedLocked && unlockWait) return { ...unlockWait, readout };
+    return { wait: sc.product + ' Chain at max capacity: ' + maxT + ' ' + sc.product + '/h (' + nodes.length + '/' + nodes.length + ' steps)', readout };
   }
 
   function endgameDecide(v, ctx, out) {
@@ -120,10 +329,11 @@ export function registerEndgameDirector(cp, core) {
       const r = gateStep(v, ctx, 'resume');
       return { ...(r ?? {}), wait: r?.wait ?? (r?.action ? undefined : 'end conditions E1-E5 not all true'), readout: { checklist } };
     }
+    if (ET.scale) return scaleDecide(v, ctx, out, checklist);
     const b = v.idB('Refinery'), t = b == null ? null : v.N.techs.find((x) => x.building === b), cost = t?.cost ?? cp._refineryCd;
     const preOk = !t?.requires || !!v.st.unlocked_buildings?.includes(t.requires);
     if (b != null && !v.unlocked('Refinery') && v.research?.building !== b) out.cdNeed = { b, name: 'Refinery', cd: cost, prereqsMet: preOk, note: preOk ? '' : 'needs Oil Rig first' };
-    const ref = refineryStep(v, b, t, cost, preOk);
+    const ref = techStep(v, 'Refinery', b, t, cost, preOk);
     if (ref.action) return { ...ref, readout: { checklist } };
     for (const step of [
       () => plantStep(v, ctx),
@@ -153,5 +363,5 @@ export function registerEndgameDirector(cp, core) {
     whenOff: (v, ctx) => gateStep(v, ctx, 'off'),
     duties: () => [{ duty: 'endgame: Assembly Plant, copper Mines, wire Smelter, stock gates, Refinery start (off unless cfg.dir_endgame)', owner: 'Core plan', done: cfg.dir_endgame === true }],
   });
-  cp._endgame = { endgameDecide, gateStep, egContext, CHAIN, MINES_PER_SMELTER };
+  cp._endgame = { endgameDecide, gateStep, egContext, CHAIN, MINES_PER_SMELTER, solveChain, maxTier, reclaimStep, scaleDecide };
 }

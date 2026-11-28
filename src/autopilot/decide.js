@@ -159,7 +159,6 @@ export function createDecide(core, cfg, S, deps) {
     return o;
   };
   const X3_MERGE = (eq) => unpack(`0,0:${eq}:0 0,1:${eq}:0 1,0:123:0 1,1:123:0 2,0:127:0 2,1:123:3 3,0:123:0 4,0:123:0 4,1:${eq}:0`);
-  const SMELT_X3 = '0,0:123:1 0,1:127:1 0,2:123:1 0,3:123:0 1,0:113:0 1,2:123:3 1,3:126:0 2,3:123:0 3,0:123:0 3,2:123:0 3,3:126:0 4,0:123:0 4,1:113:0 4,3:123:0 5,0:123:0 5,3:123:0 6,0:123:0 6,1:123:0 6,2:113:0 7,0:123:0 7,1:123:0';
   const WORKSHOP_V1 = core.floorDesigns.workshopV1;
   const RIVET_X3 = core.floorDesigns.rivetX3;
   const FURNITURE_V1 = new Set(['Make Bookshelf', 'Make Table', 'Make Chair']);
@@ -173,9 +172,9 @@ export function createDecide(core, cfg, S, deps) {
         return b.operations?.includes('Extract') ? unpack(core.floorDesigns.mineX3) : b.operations?.includes('Cultivate') ? X3_MERGE(122) : null;
       },
     },
-    { name: 'Saw x2', rate: 2, recipes: ['Saw Planks'], cells: '0,0:123:1 0,1:123:0 1,0:123:0 1,1:126:0 2,0:123:0 2,1:123:0 3,0:114:0 3,1:114:0 5,0:123:0 5,1:123:0' },
-    { name: 'Smelt x3', rate: 3, recipes: ['Roll Iron Sheet', 'Roll Steel Sheet', 'Draw Copper Wire'], cells: core.floorDesigns.smeltX3 },
-    { name: 'Kiln x3', rate: 3, recipes: ['Mix Concrete', 'Blow Glass'], cells: SMELT_X3 },
+    { name: 'Saw x2', rate: 2, recipes: ['Saw Planks'], cells: core.floorDesigns.sawX2 },
+    { name: 'Smelt x3', rate: 3, recipes: ['Roll Iron Sheet', 'Roll Steel Sheet', 'Roll Aluminum Sheet', 'Draw Copper Wire'], cells: core.floorDesigns.smeltX3 },
+    { name: 'Kiln x3', rate: 3, recipes: ['Mix Concrete', 'Blow Glass'], cells: core.floorDesigns.kilnX3 },
     { name: 'Frame Timber x5', rate: 5, recipes: ['Assemble Wooden Frame'], cells: WORKSHOP_V1 },
     { name: 'Workshop v1 x5', rate: 5, fits: (s, r) => (FURNITURE_V1.has(s.recipe(r)?.name) ? unpack(WORKSHOP_V1) : null) },
     { name: 'Rivet x3', rate: 3, recipes: ['Assemble Iron Frame'], cells: RIVET_X3 },

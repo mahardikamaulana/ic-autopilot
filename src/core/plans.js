@@ -324,7 +324,92 @@ export const XERAPHIRE = {
   },
 };
 
-export const PLAN_LIST = [XERAPHIRE];
+const TRUCK_CHAIN_ITEMS = [
+  'Wood', 'Planks', 'Wooden Frame', 'Iron Ore', 'Coal', 'Iron Sheet', 'Iron Frame',
+  'Copper Ore', 'Copper Wire', 'Wired Frame', 'Bauxite', 'Aluminum Sheet', 'Light Frame',
+  'Steel Sheet', 'Crude Oil', 'Rubber', 'Plastic', 'Limestone', 'Sand', 'Glass',
+  'Lithium', 'Lubricant', 'Paint', 'Bolt', 'Gear', 'Belt', 'Chain', 'Battery',
+  'Tire', 'Combustion Engine', 'Truck',
+  'Concrete', 'Bookshelf', 'Table', 'Chair', 'Bench',
+];
+
+export const TRUCK_CHAIN = {
+  id: 'truck-chain', label: 'Truck Chain',
+  desc: 'Ground up (0) to maximum self-sufficient Truck production: fast early bootstrap, furniture cash/CD engine to Refinery & Chemical Plant, then bottom-up floor-upgraded Truck chain scaling to full Heartland capacity.',
+  early: {
+    ...XERAPHIRE.early,
+    defaults: { ...XERAPHIRE.early.defaults, neverSell: [...XERAPHIRE.early.defaults.neverSell] },
+    unlocks: XERAPHIRE.early.unlocks.filter((u) => u.b !== 'Paper Mill').map((u) => ({ ...u })),
+    phases: XERAPHIRE.early.phases.map((p) => ({ ...p })),
+    assign: XERAPHIRE.early.assign.map((a) => ({ ...a })),
+    targets: XERAPHIRE.early.targets.map((t) => ({ ...t })),
+    rules: XERAPHIRE.early.rules.map((r) => ({ ...r })),
+    homeMade: [...XERAPHIRE.early.homeMade],
+    neverSell: [...XERAPHIRE.early.neverSell],
+    neverBuy: [...XERAPHIRE.early.neverBuy],
+    sell: {
+      autoShip: { ...XERAPHIRE.early.sell.autoShip },
+      always: [...XERAPHIRE.early.sell.always],
+      smallLoads: { items: [...XERAPHIRE.early.sell.smallLoads.items], until: [...XERAPHIRE.early.sell.smallLoads.until] },
+      reserve: { ...XERAPHIRE.early.sell.reserve },
+    },
+    booster: { ...XERAPHIRE.early.booster },
+    groupNames: { ...XERAPHIRE.early.groupNames },
+    checklist: XERAPHIRE.early.checklist.map((c) => ({ ...c })),
+  },
+  core: {
+    ...XERAPHIRE.core,
+    defaults: { ...XERAPHIRE.core.defaults },
+    unlocks: ['Assembly Plant', 'Retail Store', 'Oil Rig', 'Chemical Plant'],
+    unlockGates: { 'Oil Rig': 'retailCheckpoint' },
+    engineItems: [...TRUCK_CHAIN_ITEMS],
+    start: XERAPHIRE.core.start.map((s) => ({ ...s })),
+    stages: XERAPHIRE.core.stages.map((s) => ({ ...s })),
+    end: XERAPHIRE.core.end.map((e) => (e.id === 'E2'
+      ? { id: 'E2', name: 'only endgame unlocks left', type: 'unlocked', of: ['Assembly Plant', 'Retail Store', 'Oil Rig', 'Chemical Plant'], okWhy: 'Assembly Plant, Retail Store, Oil Rig and Chemical Plant unlocked' }
+      : { ...e })),
+    landRule: { ...XERAPHIRE.core.landRule, later: XERAPHIRE.core.landRule.later.map((x) => [...x]) },
+    land: { ...XERAPHIRE.core.land },
+    reserve: { stages: [...XERAPHIRE.core.reserve.stages], items: [...XERAPHIRE.core.reserve.items] },
+    directors: {
+      ...XERAPHIRE.core.directors,
+      cadence: {
+        order: 80,
+        defaults: { ...XERAPHIRE.core.directors.cadence.defaults },
+        tables: {
+          never: [...TRUCK_CHAIN_ITEMS],
+          targets: XERAPHIRE.core.directors.cadence.tables.targets.map((x) => [...x]),
+        },
+      },
+      endgame: {
+        order: 90, on: true,
+        tables: {
+          minesPerSmelter: 5, smelters: 1,
+          chain: XERAPHIRE.core.directors.endgame.tables.chain.map((c) => ({ ...c, feeds: [...c.feeds] })),
+          scale: {
+            product: 'Truck',
+            recipe: 'Assemble Truck',
+            unlocks: ['Chemical Plant', 'Refinery'],
+            floors: {
+              'Lumber Camp': { key: 'mineX3', label: 'x3 merge floor', rate: 3 },
+              Mine: { key: 'mineX3', label: 'x3 merge floor', rate: 3 },
+              Quarry: { key: 'mineX3', label: 'x3 merge floor', rate: 3 },
+              'Oil Rig': { key: 'mineX3', label: 'x3 merge floor', rate: 3 },
+              Sawmill: { key: 'sawX2', label: 'Saw x2 floor', rate: 2 },
+              Smelter: { key: 'smeltX3', label: 'Smelt x3 floor', rate: 3 },
+              Kiln: { key: 'kilnX3', label: 'Kiln x3 floor', rate: 3 },
+              'Assemble Wooden Frame': { key: 'workshopV1', label: 'Frame Timber x5 floor', rate: 5 },
+              'Assemble Iron Frame': { key: 'rivetX3', label: 'Rivet x3 floor', rate: 3 },
+            },
+            reclaimRecipes: ['Make Bench', 'Make Chair', 'Make Table', 'Make Bookshelf', 'Grow Cotton', 'Mine Gold Ore'],
+          },
+        },
+      },
+    },
+  },
+};
+
+export const PLAN_LIST = [XERAPHIRE, TRUCK_CHAIN];
 
 export function createPlans(W) {
   const savedPlan = () => { try { return JSON.parse(W.localStorage?.getItem('earlyGame.v2') || '{}').cfg?.plan; } catch { return undefined; } };

@@ -55,7 +55,12 @@ IC_BASE=<old ic-autopilot.user.js> bun test/drift.js   # diffs every decision of
 
 ## Plan presets
 
-A plan is data, in `src/core/plans.js`: what to unlock, build, assign and sell, in what order, with which numbers and conditions. Autopilot plays a preset's `early` part (unlock order, phases, plan-done condition, target rows, assignment, its ordered rule list, sell and booster settings, defaults). Core plan plays its `core` part (start conditions, stages, end conditions, unlocks, land rule, director order, director settings and tables). Both evaluate conditions with one library (`core.plans.check`). A new plan is one more entry in `PLAN_LIST`; it shows up under Settings > Plan. Today there is one, **Xeraphire Plan**. A preset change applies fully after a reload.
+A plan is data, in `src/core/plans.js`: what to unlock, build, assign and sell, in what order, with which numbers and conditions. Autopilot plays a preset's `early` part (unlock order, phases, plan-done condition, target rows, assignment, its ordered rule list, sell and booster settings, defaults). Core plan plays its `core` part (start conditions, stages, end conditions, unlocks, land rule, director order, director settings and tables). Both evaluate conditions with one library (`core.plans.check`). A new plan is one more entry in `PLAN_LIST`; it shows up under Settings > Plan. Available presets:
+
+- **Xeraphire Plan** (`xeraphire`, default): Early game (Phases 1-5), then the core game (Stages A-D) up to the endgame gate.
+- **Truck Chain** (`truck-chain`): Ground up (0) to maximum self-sufficient Truck production — skips unnecessary early unlocks (Paper Mill), drives the furniture cash/CD engine through Chemical Plant and Refinery, then scales the full 31-recipe floor-upgraded Truck production chain bottom-up to Heartland's full capacity (reclaiming surplus furniture/cotton slots at the 360-acre cap).
+
+A preset change applies fully after a reload.
 
 Browser UI checks (`bun test/ui-harness.js`) load the built `ic-autopilot.user.js`, so run `bun build.js` after source edits; headless tests import `src/` directly.
 

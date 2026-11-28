@@ -249,5 +249,77 @@ const FIN = () => ({ finished: true, E: [] });
     assert.ok(!(ctx.pendingInvest ?? []).some((p) => /Assembly|Mine|Smelter|endgame/i.test(p.what)), JSON.stringify(ctx.pendingInvest));
   });
 
+  await t('truck-chain: solveChain computes bottom-up topological order and exact counts, maxTier scales to Heartland cap', () => {
+    globalThis.localStorage = F.mem({ 'earlyGame.v2': JSON.stringify({ cfg: { plan: 'truck-chain' } }) });
+    try {
+      const { cp: tc } = F.load(['cp-lab', 'cp-cadence', 'cp-endgame']);
+      assert.strictEqual(tc.cfg.dir_endgame, true, 'endgame on by default for truck-chain');
+      const st = endCorp();
+      st.unlocked_buildings = CAT.buildings.map((b) => b.id);
+      const v = view(tc, st);
+      const nodes = tc._endgame.solveChain(v, 1);
+      assert.strictEqual(nodes.length, 31, 'all 31 Truck chain recipes');
+      assert.strictEqual(nodes.at(-1).rn, 'Assemble Truck', 'Assemble Truck is last in topological order');
+      const idxOf = Object.fromEntries(nodes.map((n, i) => [n.item, i]));
+      for (const n of nodes) {
+        for (const inp of n.r.inputs ?? []) {
+          const inName = v.C.items[inp.item]?.name;
+          assert.ok(idxOf[inName] < idxOf[n.item], inName + ' must precede ' + n.item);
+        }
+      }
+      const byItem = Object.fromEntries(nodes.map((n) => [n.item, n]));
+      assert.strictEqual(byItem['Iron Ore'].want, 8, '8 Iron Ore Mines at x3');
+      assert.strictEqual(byItem.Coal.want, 5, '5 Coal Mines at x3');
+      assert.strictEqual(byItem.Rubber.want, 2, '2 Rubber Refineries at x1');
+      assert.strictEqual(byItem.Truck.want, 1, '1 Truck Assembly Plant at x1');
+      assert.strictEqual(nodes.reduce((a, n) => a + n.acres, 0), 129, '129 total acres for 1 Truck/h');
+
+      // Empty Heartland (360 cap - 2 buffer = 358 usable) fits 4 Trucks/h (322 acres); fixed Retail/Lab reduces maxTier accordingly
+      const empty = plain();
+      empty.groups = {}; empty.building_pool = { 0: {} }; empty.layouts = {};
+      assert.strictEqual(tc._endgame.maxTier(view(tc, empty)), 4, 'empty 360-acre Heartland fits 4 Trucks/h');
+      // Upgrading Refinery & Assembly Plant layouts raises maxTier above 4
+      for (const r of CAT.recipes) empty.layouts[r.id] = { fx: { rate: 3 } };
+      assert.ok(tc._endgame.maxTier(view(tc, empty)) > 4, 'upgraded Refinery/Assembly layouts raise maxTier');
+    } finally { F.unload(); }
+  });
+
+  await t('truck-chain: scaleDecide unlocks Refinery, builds bottom-up with floors, and reclaims furniture slots at 360-acre cap', () => {
+    globalThis.localStorage = F.mem({ 'earlyGame.v2': JSON.stringify({ cfg: { plan: 'truck-chain' } }) });
+    try {
+      const st = endCorp();
+      st.unlocked_buildings = CAT.buildings.filter((b) => b.name !== 'Refinery').map((b) => b.id);
+      st.stock[0][I('Wired Frame')] = 6;
+      const { cp: tc, w } = F.boot(st, { deals: [], catalog: CAT, modules: ['cp-lab', 'cp-cadence', 'cp-endgame'] });
+      const ctx = F.ctxOf();
+      // 1. Starts Refinery research first when CD + prototype ready
+      const r1 = tc._endgame.endgameDecide(view(tc, st), ctx, FIN());
+      assert.strictEqual(r1.action?.steps[0].msg.type, 'StartTech');
+      assert.strictEqual(r1.action?.steps[0].msg.building, B('Refinery'));
+      for (const s of r1.action.steps) w.ws.send(JSON.stringify(s.msg));
+      st.unlocked_buildings.push(B('Refinery'));
+      st.research = null;
+
+      // 2. With Refinery unlocked and Heartland at 360 acres full of Make Bench Workshops + pooled Farms, reclaims before buying
+      st.land_bought[0] = 360 - 25;
+      st.groups = { 950: { building: B('Workshop'), region: 0, count: 179, recipe: Rc('Make Bench'), name: 'Make Bench' } };
+      st.building_pool = { 0: { [B('Farm')]: 1 } };
+      // Give plenty of stock/cash for builds & kits
+      for (const it of CAT.items) st.stock[0][it.id] = 1e6;
+      const rFloor = tc._endgame.endgameDecide(view(tc, st), ctx, FIN());
+      assert.strictEqual(rFloor.action?.steps[0].msg.type, 'EditLayout', 'applies floor before first building');
+      for (const s of rFloor.action.steps) w.ws.send(JSON.stringify(s.msg));
+
+      const rDemolish = tc._endgame.endgameDecide(view(tc, st), ctx, FIN());
+      assert.strictEqual(rDemolish.action?.steps[0].msg.type, 'DemolishBuilding', 'demolishes non-needed pool building first');
+      assert.strictEqual(rDemolish.action?.steps[0].msg.building, B('Farm'));
+      for (const s of rDemolish.action.steps) w.ws.send(JSON.stringify(s.msg));
+
+      const rUnassign = tc._endgame.endgameDecide(view(tc, st), ctx, FIN());
+      assert.strictEqual(rUnassign.action?.steps[0].msg.type, 'UnassignBuildings', 'unassigns Make Bench when pool is empty');
+      assert.strictEqual(rUnassign.action?.steps[0].msg.group, 950);
+    } finally { F.unload(); }
+  });
+
   done();
 })();

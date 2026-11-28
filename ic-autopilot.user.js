@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         IC Autopilot
 // @namespace    idlecorp-toolkit
-// @version      3.0.1
+// @version      3.0.2
 // @author       XPARAD0X
 // @description  Early-game Autopilot, CD Farm (Construction Data by building and demolishing buildings; Auto picks the cheapest source itself), Lab runner (keeps the Manufacturing Labs researching), Auto ship (an "Auto ship" button on every distributor bid), Auto utilities (an "Auto" switch that keeps the power and water subscriptions at what the groups need), Core plan, Keep online (keeps the socket alive while the tab is hidden), Module watch (alerts when a listed module matches a saved filter; never buys) and Auto modules (arranges the modules over the group sockets for the most value) for IdleCorp, each with a panel, menu or switch in the game UI. Everything runs live by default.
 // @homepageURL  https://github.com/mahardikamaulana/ic-autopilot
@@ -585,7 +585,9 @@
     workshopV1: "0,0:114:0 0,1:114:0 0,2:114:0 0,3:114:0 0,4:114:0 10,1:123:0 10,2:116:2 10,4:123:0 11,0:123:0 11,1:126:0 11,4:123:0 12,0:123:0 12,1:123:0 12,4:123:0 13,0:123:0 13,1:126:0 13,2:123:1 13,3:123:2 13,4:123:0 14,0:123:0 14,1:123:1 14,2:123:0 14,4:123:0 15,0:116:0 15,2:116:0 15,4:123:0 16,4:123:0 17,4:123:0 2,0:123:0 2,1:123:0 2,2:123:0 2,3:123:0 2,4:123:0 3,0:123:0 3,1:123:1 3,2:127:0 3,3:123:3 3,4:123:0 4,0:116:0 4,2:123:0 4,3:116:0 5,2:123:0 6,2:123:0 7,0:123:0 7,1:123:0 7,2:123:3 7,3:123:0 8,0:123:1 8,1:128:0 8,2:123:1 8,3:127:1 8,4:123:0 9,1:123:0 9,3:123:1 9,4:127:0",
     rivetX3: "0,0:123:0 0,1:123:1 0,2:123:1 0,3:123:1 0,4:123:0 1,0:123:0 1,4:123:0 10,1:123:0 10,2:123:0 10,4:123:0 11,1:123:0 11,2:123:0 11,4:123:0 12,1:123:0 12,2:116:0 12,4:123:0 13,1:123:0 13,4:123:0 14,1:123:0 14,4:123:0 15,0:116:0 15,2:123:0 15,3:116:0 16,2:123:0 17,2:123:0 2,0:126:0 2,1:123:1 2,2:126:1 2,3:123:0 2,4:123:0 3,0:123:0 3,2:123:0 3,3:114:0 3,4:123:0 4,0:114:0 4,2:114:0 4,4:123:0 5,3:123:0 5,4:123:0 6,0:123:0 6,2:123:0 6,3:127:0 6,4:123:3 7,0:123:1 7,1:123:1 7,2:127:0 7,3:123:3 8,2:123:0 9,1:123:0 9,2:126:0 9,3:123:1 9,4:123:0",
     mineX3: "0,0:121:0 0,1:121:0 1,0:123:0 1,1:123:0 2,0:127:0 2,1:123:3 3,0:123:0 4,0:123:0 4,1:121:0",
-    smeltX3: "0,0:123:1 0,1:127:1 0,2:123:1 0,3:123:0 1,0:113:0 1,2:123:3 1,3:126:0 2,3:123:0 3,0:123:0 3,2:123:0 3,3:126:0 4,0:123:0 4,1:113:0 4,3:123:0 5,0:123:0 5,3:123:0 6,0:123:0 6,1:123:0 6,2:113:0 7,0:123:0 7,1:123:0 8,0:123:0 8,1:123:0 8,2:123:0 9,0:114:0 9,1:114:0 9,2:114:0"
+    sawX2: "0,0:123:1 0,1:123:0 1,0:123:0 1,1:126:0 2,0:123:0 2,1:123:0 3,0:114:0 3,1:114:0 5,0:123:0 5,1:123:0",
+    smeltX3: "0,0:123:1 0,1:127:1 0,2:123:1 0,3:123:0 1,0:113:0 1,2:123:3 1,3:126:0 2,3:123:0 3,0:123:0 3,2:123:0 3,3:126:0 4,0:123:0 4,1:113:0 4,3:123:0 5,0:123:0 5,3:123:0 6,0:123:0 6,1:123:0 6,2:113:0 7,0:123:0 7,1:123:0 8,0:123:0 8,1:123:0 8,2:123:0 9,0:114:0 9,1:114:0 9,2:114:0",
+    kilnX3: "0,0:123:1 0,1:127:1 0,2:123:1 0,3:123:0 1,0:113:0 1,2:123:3 1,3:126:0 2,3:123:0 3,0:123:0 3,2:123:0 3,3:126:0 4,0:123:0 4,1:113:0 4,3:123:0 5,0:123:0 5,3:123:0 6,0:123:0 6,1:123:0 6,2:113:0 7,0:123:0 7,1:123:0"
   });
   var POWER_EVENT_TICKS = 14400;
   var POWER_DAY = 28800;
@@ -1310,7 +1312,121 @@
       }
     }
   };
-  var PLAN_LIST = [XERAPHIRE];
+  var TRUCK_CHAIN_ITEMS = [
+    "Wood",
+    "Planks",
+    "Wooden Frame",
+    "Iron Ore",
+    "Coal",
+    "Iron Sheet",
+    "Iron Frame",
+    "Copper Ore",
+    "Copper Wire",
+    "Wired Frame",
+    "Bauxite",
+    "Aluminum Sheet",
+    "Light Frame",
+    "Steel Sheet",
+    "Crude Oil",
+    "Rubber",
+    "Plastic",
+    "Limestone",
+    "Sand",
+    "Glass",
+    "Lithium",
+    "Lubricant",
+    "Paint",
+    "Bolt",
+    "Gear",
+    "Belt",
+    "Chain",
+    "Battery",
+    "Tire",
+    "Combustion Engine",
+    "Truck",
+    "Concrete",
+    "Bookshelf",
+    "Table",
+    "Chair",
+    "Bench"
+  ];
+  var TRUCK_CHAIN = {
+    id: "truck-chain",
+    label: "Truck Chain",
+    desc: "Ground up (0) to maximum self-sufficient Truck production: fast early bootstrap, furniture cash/CD engine to Refinery & Chemical Plant, then bottom-up floor-upgraded Truck chain scaling to full Heartland capacity.",
+    early: {
+      ...XERAPHIRE.early,
+      defaults: { ...XERAPHIRE.early.defaults, neverSell: [...XERAPHIRE.early.defaults.neverSell] },
+      unlocks: XERAPHIRE.early.unlocks.filter((u) => u.b !== "Paper Mill").map((u) => ({ ...u })),
+      phases: XERAPHIRE.early.phases.map((p) => ({ ...p })),
+      assign: XERAPHIRE.early.assign.map((a) => ({ ...a })),
+      targets: XERAPHIRE.early.targets.map((t) => ({ ...t })),
+      rules: XERAPHIRE.early.rules.map((r) => ({ ...r })),
+      homeMade: [...XERAPHIRE.early.homeMade],
+      neverSell: [...XERAPHIRE.early.neverSell],
+      neverBuy: [...XERAPHIRE.early.neverBuy],
+      sell: {
+        autoShip: { ...XERAPHIRE.early.sell.autoShip },
+        always: [...XERAPHIRE.early.sell.always],
+        smallLoads: { items: [...XERAPHIRE.early.sell.smallLoads.items], until: [...XERAPHIRE.early.sell.smallLoads.until] },
+        reserve: { ...XERAPHIRE.early.sell.reserve }
+      },
+      booster: { ...XERAPHIRE.early.booster },
+      groupNames: { ...XERAPHIRE.early.groupNames },
+      checklist: XERAPHIRE.early.checklist.map((c) => ({ ...c }))
+    },
+    core: {
+      ...XERAPHIRE.core,
+      defaults: { ...XERAPHIRE.core.defaults },
+      unlocks: ["Assembly Plant", "Retail Store", "Oil Rig", "Chemical Plant"],
+      unlockGates: { "Oil Rig": "retailCheckpoint" },
+      engineItems: [...TRUCK_CHAIN_ITEMS],
+      start: XERAPHIRE.core.start.map((s) => ({ ...s })),
+      stages: XERAPHIRE.core.stages.map((s) => ({ ...s })),
+      end: XERAPHIRE.core.end.map((e) => e.id === "E2" ? { id: "E2", name: "only endgame unlocks left", type: "unlocked", of: ["Assembly Plant", "Retail Store", "Oil Rig", "Chemical Plant"], okWhy: "Assembly Plant, Retail Store, Oil Rig and Chemical Plant unlocked" } : { ...e }),
+      landRule: { ...XERAPHIRE.core.landRule, later: XERAPHIRE.core.landRule.later.map((x) => [...x]) },
+      land: { ...XERAPHIRE.core.land },
+      reserve: { stages: [...XERAPHIRE.core.reserve.stages], items: [...XERAPHIRE.core.reserve.items] },
+      directors: {
+        ...XERAPHIRE.core.directors,
+        cadence: {
+          order: 80,
+          defaults: { ...XERAPHIRE.core.directors.cadence.defaults },
+          tables: {
+            never: [...TRUCK_CHAIN_ITEMS],
+            targets: XERAPHIRE.core.directors.cadence.tables.targets.map((x) => [...x])
+          }
+        },
+        endgame: {
+          order: 90,
+          on: true,
+          tables: {
+            minesPerSmelter: 5,
+            smelters: 1,
+            chain: XERAPHIRE.core.directors.endgame.tables.chain.map((c) => ({ ...c, feeds: [...c.feeds] })),
+            scale: {
+              product: "Truck",
+              recipe: "Assemble Truck",
+              unlocks: ["Chemical Plant", "Refinery"],
+              floors: {
+                "Lumber Camp": { key: "mineX3", label: "x3 merge floor", rate: 3 },
+                Mine: { key: "mineX3", label: "x3 merge floor", rate: 3 },
+                Quarry: { key: "mineX3", label: "x3 merge floor", rate: 3 },
+                "Oil Rig": { key: "mineX3", label: "x3 merge floor", rate: 3 },
+                Sawmill: { key: "sawX2", label: "Saw x2 floor", rate: 2 },
+                Smelter: { key: "smeltX3", label: "Smelt x3 floor", rate: 3 },
+                Kiln: { key: "kilnX3", label: "Kiln x3 floor", rate: 3 },
+                "Assemble Wooden Frame": { key: "workshopV1", label: "Frame Timber x5 floor", rate: 5 },
+                "Assemble Iron Frame": { key: "rivetX3", label: "Rivet x3 floor", rate: 3 }
+              },
+              reclaimRecipes: ["Make Bench", "Make Chair", "Make Table", "Make Bookshelf", "Grow Cotton", "Mine Gold Ore"]
+            }
+          }
+        }
+      }
+    }
+  };
+  var PLAN_LIST = [XERAPHIRE, TRUCK_CHAIN];
   function createPlans(W) {
     const savedPlan = () => {
       try {
@@ -14519,31 +14635,268 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       }
       return null;
     }
-    function refineryStep(v, b, t, cost, preOk) {
+    function techStep(v, name, b, t, cost, preOk) {
       if (b == null)
-        return { wait: "manual: no building named Refinery" };
-      if (v.unlocked("Refinery"))
-        return { wait: "Refinery unlocked" };
+        return { wait: "manual: no building named " + name };
+      if (v.unlocked(name))
+        return { wait: name + " unlocked" };
       const proto = v.bld(b).build_items ?? [];
       const lack = proto.filter((i) => stockOf(v, i.item) < i.amount);
-      const why = "Refinery";
       if (v.research?.building === b)
-        return { wait: why + ": research running" };
+        return { wait: name + ": research running" };
+      if ((v.st.research_queue ?? []).some((q) => q?.building === b))
+        return { wait: name + ": research queued" };
       if (!preOk)
-        return { wait: why + ": needs Oil Rig first" };
+        return { wait: name + ": needs " + (v.C.buildings[t?.requires]?.name ?? "prereq") + " first" };
       if (v.research)
-        return { wait: why + ": research slot busy" };
+        return { wait: name + ": research slot busy" };
       if (v.cd < cost)
-        return { wait: why + ": " + num(v.cd) + " / " + num(cost) + " CD" };
+        return { wait: name + ": " + num(v.cd) + " / " + num(cost) + " CD" };
       if (lack.length)
-        return { wait: why + ": need " + lack.map((i) => Math.ceil(i.amount - stockOf(v, i.item)) + " more " + itemName(v, i.item)).join(", ") };
+        return { wait: name + ": need " + lack.map((i) => Math.ceil(i.amount - stockOf(v, i.item)) + " more " + itemName(v, i.item)).join(", ") };
       return {
         action: {
           id: "tech:" + b,
-          text: "unlock Refinery (" + num(cost) + " CD + " + proto.map((i) => i.amount + " " + itemName(v, i.item)).join(", ") + ")",
-          steps: [{ msg: { type: "StartTech", building: b, region: REGION }, until: (x) => x.research?.building === b || x.unlocked("Refinery") }]
+          text: "unlock " + name + " (" + num(cost) + " CD" + (proto.length ? " + " + proto.map((i) => i.amount + " " + itemName(v, i.item)).join(", ") : "") + ")",
+          steps: [{ msg: { type: "StartTech", building: b, region: REGION }, until: (x) => x.research?.building === b || x.unlocked(name) }]
         }
       };
+    }
+    function solveChain(v, targetRate = 1) {
+      const sc = ET.scale;
+      if (!sc)
+        return [];
+      const rootId = v.idR(sc.recipe);
+      const rootR = rootId != null ? v.C.recipes[rootId] : null;
+      if (!rootR)
+        return [];
+      const makerOf = {};
+      for (const r of Object.values(v.C.recipes)) {
+        const out = r.outputs?.[0]?.item;
+        if (out != null && makerOf[out] == null)
+          makerOf[out] = r;
+      }
+      const rootItem = rootR.outputs?.[0]?.item;
+      if (rootItem != null)
+        makerOf[rootItem] = rootR;
+      const demand = {};
+      const order = [];
+      const seen = new Set;
+      function visit(itemId, qtyPerHr) {
+        demand[itemId] = (demand[itemId] ?? 0) + qtyPerHr;
+        const r = makerOf[itemId];
+        if (!r)
+          return;
+        const outAmt = r.outputs.find((o) => o.item === itemId)?.amount || 1;
+        const runsPerHr = qtyPerHr / outAmt;
+        for (const inp of r.inputs ?? [])
+          visit(inp.item, runsPerHr * inp.amount);
+        if (!seen.has(r.id)) {
+          seen.add(r.id);
+          order.push({ r, itemId });
+        }
+      }
+      if (rootItem != null)
+        visit(rootItem, targetRate);
+      return order.map(({ r, itemId }) => {
+        const b = r.building;
+        const bd = v.bld(b);
+        const bn = bd.name;
+        const rn = r.name;
+        const qtyPerHr = demand[itemId] ?? 0;
+        const outAmt = r.outputs.find((o) => o.item === itemId)?.amount || 1;
+        const floorSpec = sc.floors?.[rn] ?? sc.floors?.[bn] ?? null;
+        const rate = v.st.layouts?.[r.id]?.fx?.rate ?? floorSpec?.rate ?? 1;
+        const perBldH = 7200 / r.ticks * outAmt * rate;
+        const want = Math.max(1, Math.ceil(qtyPerHr / perBldH - 0.000000001));
+        const have = groupsOn(v, b, r.id).reduce((a, g) => a + g.count, 0);
+        return {
+          b,
+          bn,
+          r,
+          rn,
+          item: v.C.items[itemId]?.name ?? "item " + itemId,
+          itemId,
+          qtyPerHr,
+          floorSpec,
+          rate,
+          perBldH,
+          want,
+          have,
+          acres: want * (bd.acres ?? 1)
+        };
+      });
+    }
+    function fixedNonChainAcres(v, chainNodes) {
+      const chainKeys = new Set(chainNodes.map((n) => n.b + ":" + n.r.id));
+      const reclaimIds = new Set((ET.scale?.reclaimRecipes ?? []).map((rn) => v.idR(rn)).filter((id) => id != null));
+      let fixed = 0;
+      for (const g of v.groups) {
+        if (!(g.count > 0))
+          continue;
+        if (g.recipe != null && (chainKeys.has(g.building + ":" + g.recipe) || reclaimIds.has(g.recipe)))
+          continue;
+        fixed += g.count * (v.bld(g.building).acres ?? 1);
+      }
+      return fixed;
+    }
+    function maxTier(v) {
+      let best = 1;
+      for (let t = 1;t <= 50; t++) {
+        const nodes = solveChain(v, t);
+        if (!nodes.length)
+          break;
+        const needAcres = nodes.reduce((a, n) => a + n.acres, 0) + fixedNonChainAcres(v, nodes);
+        if (needAcres <= ACRE_CAP - cfg.bufferAcres)
+          best = t;
+        else
+          break;
+      }
+      return best;
+    }
+    function reclaimStep(v, needAcres, nodes) {
+      const needPool = new Set(nodes.filter((n) => n.have < n.want).map((n) => n.b));
+      for (const [bs, count] of Object.entries(v.pool)) {
+        const b = +bs;
+        if (!(count > 0) || needPool.has(b))
+          continue;
+        const p0 = count, bn = v.bld(b).name;
+        return {
+          action: {
+            id: "eg:demolish:" + b + ":" + p0,
+            text: "endgame: demolish 1 pool " + bn + " to free " + v.bld(b).acres + " acre(s)",
+            steps: [{ msg: { type: "DemolishBuilding", building: b, amount: 1, region: REGION }, until: (x) => (x.pool[b] ?? 0) <= p0 - 1 }]
+          }
+        };
+      }
+      for (const rn of ET.scale?.reclaimRecipes ?? []) {
+        const rId = v.idR(rn);
+        if (rId == null)
+          continue;
+        const g = v.groups.find((x) => x.recipe === rId && x.count > 0);
+        if (!g)
+          continue;
+        const c0 = g.count, bn = v.bld(g.building).name;
+        return {
+          action: {
+            id: "eg:unassign:" + g.id + ":" + c0,
+            text: "endgame: unassign 1 " + bn + " from " + (g.name || rn) + " to reclaim acres",
+            steps: [{ msg: { type: "UnassignBuildings", group: g.id, amount: 1 }, until: (x) => (x.groups.find((y) => y.id === g.id)?.count ?? 0) <= c0 - 1 }]
+          }
+        };
+      }
+      for (const n of nodes) {
+        if (n.have <= n.want)
+          continue;
+        const g = groupsOn(v, n.b, n.r.id).sort((a, z) => a.count - z.count)[0];
+        if (!g)
+          continue;
+        const c0 = g.count;
+        return {
+          action: {
+            id: "eg:unassign:" + g.id + ":" + c0,
+            text: "endgame: unassign 1 surplus " + n.bn + " from " + n.rn + " to reclaim acres",
+            steps: [{ msg: { type: "UnassignBuildings", group: g.id, amount: 1 }, until: (x) => (x.groups.find((y) => y.id === g.id)?.count ?? 0) <= c0 - 1 }]
+          }
+        };
+      }
+      return { wait: "Heartland at cap (" + ACRE_CAP + " acres): need " + needAcres + " acre(s) and no reclaimable buildings left" };
+    }
+    function scaleDecide(v, ctx, out, checklist) {
+      const sc = ET.scale;
+      let unlockWait = null;
+      for (const name of sc.unlocks ?? []) {
+        if (v.unlocked(name))
+          continue;
+        const b = v.idB(name), t = b == null ? null : v.N.techs.find((x) => x.building === b);
+        const cost = t?.cost ?? (name === "Refinery" ? cp._refineryCd : 0);
+        const preOk = !t?.requires || !!v.st.unlocked_buildings?.includes(t.requires);
+        if (b != null && v.research?.building !== b && !(v.st.research_queue ?? []).some((q) => q?.building === b) && !out.cdNeed) {
+          out.cdNeed = { b, name, cd: cost, prereqsMet: preOk, note: preOk ? "" : "needs " + (v.C.buildings[t?.requires]?.name ?? "prereq") + " first" };
+        }
+        const r = techStep(v, name, b, t, cost, preOk);
+        if (r.action)
+          return { ...r, readout: { checklist } };
+        if (!unlockWait)
+          unlockWait = r;
+      }
+      if (!v.unlocked("Refinery")) {
+        for (const step of [
+          () => plantStep(v, ctx),
+          () => buildStep(v, ctx, "Mine", "Mine Copper Ore", MINES_PER_SMELTER * SMELTERS, { key: "mineX3", label: "x3 merge floor" }),
+          () => buildStep(v, ctx, "Smelter", "Draw Copper Wire", SMELTERS, { key: "smeltX3", label: "Smelt x3 floor" }),
+          () => gateStep(v, ctx)
+        ]) {
+          const r = step();
+          if (r)
+            return { ...r, readout: { checklist } };
+        }
+        return { ...unlockWait ?? { wait: "Refinery: waiting" }, readout: { checklist } };
+      }
+      const resumeGate = gateStep(v, ctx, "off");
+      if (resumeGate)
+        return { ...resumeGate, readout: { checklist } };
+      const maxT = maxTier(v);
+      let targetT = 1;
+      let nodes = solveChain(v, targetT);
+      while (targetT < maxT && nodes.length && nodes.every((n) => n.have >= n.want)) {
+        targetT++;
+        nodes = solveChain(v, targetT);
+      }
+      const builtNodes = nodes.filter((n) => n.have >= n.want).length;
+      const readout = { checklist, scale: { product: sc.product, targetRate: targetT, maxRate: maxT, built: builtNodes, total: nodes.length } };
+      let skippedLocked = false;
+      for (const node of nodes) {
+        if (!v.unlocked(node.bn)) {
+          skippedLocked = true;
+          continue;
+        }
+        const bare = v.groups.find((g) => g.building === node.b && g.count > 0 && g.recipe == null && g.name === node.rn);
+        if (bare)
+          return { action: setRecipe(v, bare, node.r), readout };
+        if (node.have >= node.want)
+          continue;
+        const label = node.bn + " (" + node.rn + ") " + (node.have + 1) + "/" + node.want;
+        if (node.floorSpec && !v.st.layouts?.[node.r.id] && node.have === 0) {
+          const obj = cp._floorObj(node.floorSpec.key);
+          if (obj) {
+            return {
+              ...cp._floorAction(ctx, "endgame", node.r.id, node.r, obj, label + ": the server did not apply the " + node.floorSpec.label, { id: "eg:floor:" + node.r.id, text: "endgame: apply the " + node.floorSpec.label + " to " + node.rn + " (before its first " + node.bn + ")" }),
+              readout
+            };
+          }
+        }
+        if ((v.pool[node.b] ?? 0) > 0) {
+          const g = groupsOn(v, node.b, node.r.id).sort((a, z) => z.count - a.count)[0];
+          if (g) {
+            const c0 = g.count;
+            return {
+              action: {
+                id: "eg:assign:" + node.b + ":" + g.id,
+                text: "endgame: assign 1 " + node.bn + " from pool to " + node.rn,
+                steps: [{ msg: { type: "AssignBuildings", group: g.id, amount: 1 }, until: (x) => (x.groups.find((y) => y.id === g.id)?.count ?? 0) >= c0 + 1 }]
+              },
+              readout
+            };
+          }
+          const ids = new Set(v.groups.map((x) => x.id));
+          return {
+            action: {
+              id: "eg:group:" + node.b + ":" + node.r.id,
+              text: 'endgame: create group "' + node.rn + '" from pool ' + node.bn,
+              steps: [{ msg: { type: "CreateGroup", building: node.b, amount: 1, name: node.rn, region: REGION }, until: (x) => x.groups.some((y) => !ids.has(y.id) && y.building === node.b) }]
+            },
+            readout
+          };
+        }
+        const acresShort = Math.max(0, cfg.bufferAcres + v.bld(node.b).acres - v.freeAcres);
+        if (v.acresOwned + acresShort > ACRE_CAP)
+          return { ...reclaimStep(v, acresShort, nodes), readout };
+        return { ...buyStep(v, ctx, node.bn, node.r, label), readout };
+      }
+      if (skippedLocked && unlockWait)
+        return { ...unlockWait, readout };
+      return { wait: sc.product + " Chain at max capacity: " + maxT + " " + sc.product + "/h (" + nodes.length + "/" + nodes.length + " steps)", readout };
     }
     function endgameDecide(v, ctx, out) {
       const checklist = TARGETS.map(([n, want]) => ({ item: n, have: Math.floor(v.has(n)), want, ok: v.has(n) >= want }));
@@ -14552,11 +14905,13 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         const r = gateStep(v, ctx, "resume");
         return { ...r ?? {}, wait: r?.wait ?? (r?.action ? undefined : "end conditions E1-E5 not all true"), readout: { checklist } };
       }
+      if (ET.scale)
+        return scaleDecide(v, ctx, out, checklist);
       const b = v.idB("Refinery"), t = b == null ? null : v.N.techs.find((x) => x.building === b), cost = t?.cost ?? cp._refineryCd;
       const preOk = !t?.requires || !!v.st.unlocked_buildings?.includes(t.requires);
       if (b != null && !v.unlocked("Refinery") && v.research?.building !== b)
         out.cdNeed = { b, name: "Refinery", cd: cost, prereqsMet: preOk, note: preOk ? "" : "needs Oil Rig first" };
-      const ref = refineryStep(v, b, t, cost, preOk);
+      const ref = techStep(v, "Refinery", b, t, cost, preOk);
       if (ref.action)
         return { ...ref, readout: { checklist } };
       for (const step of [
@@ -14597,7 +14952,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       whenOff: (v, ctx) => gateStep(v, ctx, "off"),
       duties: () => [{ duty: "endgame: Assembly Plant, copper Mines, wire Smelter, stock gates, Refinery start (off unless cfg.dir_endgame)", owner: "Core plan", done: cfg.dir_endgame === true }]
     });
-    cp._endgame = { endgameDecide, gateStep, egContext, CHAIN, MINES_PER_SMELTER };
+    cp._endgame = { endgameDecide, gateStep, egContext, CHAIN, MINES_PER_SMELTER, solveChain, maxTier, reclaimStep, scaleDecide };
   }
 
   // src/core-plan/directors/index.js
@@ -15144,7 +15499,6 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       return o;
     };
     const X3_MERGE = (eq) => unpack(`0,0:${eq}:0 0,1:${eq}:0 1,0:123:0 1,1:123:0 2,0:127:0 2,1:123:3 3,0:123:0 4,0:123:0 4,1:${eq}:0`);
-    const SMELT_X3 = "0,0:123:1 0,1:127:1 0,2:123:1 0,3:123:0 1,0:113:0 1,2:123:3 1,3:126:0 2,3:123:0 3,0:123:0 3,2:123:0 3,3:126:0 4,0:123:0 4,1:113:0 4,3:123:0 5,0:123:0 5,3:123:0 6,0:123:0 6,1:123:0 6,2:113:0 7,0:123:0 7,1:123:0";
     const WORKSHOP_V1 = core.floorDesigns.workshopV1;
     const RIVET_X3 = core.floorDesigns.rivetX3;
     const FURNITURE_V1 = new Set(["Make Bookshelf", "Make Table", "Make Chair"]);
@@ -15160,9 +15514,9 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
           return b.operations?.includes("Extract") ? unpack(core.floorDesigns.mineX3) : b.operations?.includes("Cultivate") ? X3_MERGE(122) : null;
         }
       },
-      { name: "Saw x2", rate: 2, recipes: ["Saw Planks"], cells: "0,0:123:1 0,1:123:0 1,0:123:0 1,1:126:0 2,0:123:0 2,1:123:0 3,0:114:0 3,1:114:0 5,0:123:0 5,1:123:0" },
-      { name: "Smelt x3", rate: 3, recipes: ["Roll Iron Sheet", "Roll Steel Sheet", "Draw Copper Wire"], cells: core.floorDesigns.smeltX3 },
-      { name: "Kiln x3", rate: 3, recipes: ["Mix Concrete", "Blow Glass"], cells: SMELT_X3 },
+      { name: "Saw x2", rate: 2, recipes: ["Saw Planks"], cells: core.floorDesigns.sawX2 },
+      { name: "Smelt x3", rate: 3, recipes: ["Roll Iron Sheet", "Roll Steel Sheet", "Roll Aluminum Sheet", "Draw Copper Wire"], cells: core.floorDesigns.smeltX3 },
+      { name: "Kiln x3", rate: 3, recipes: ["Mix Concrete", "Blow Glass"], cells: core.floorDesigns.kilnX3 },
       { name: "Frame Timber x5", rate: 5, recipes: ["Assemble Wooden Frame"], cells: WORKSHOP_V1 },
       { name: "Workshop v1 x5", rate: 5, fits: (s, r) => FURNITURE_V1.has(s.recipe(r)?.name) ? unpack(WORKSHOP_V1) : null },
       { name: "Rivet x3", rate: 3, recipes: ["Assemble Iron Frame"], cells: RIVET_X3 },

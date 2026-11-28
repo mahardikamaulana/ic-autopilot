@@ -2017,6 +2017,34 @@ const loadUt = () => { fresh(); globalThis.autoUtil?._unload?.(); globalThis.aut
     } finally { aw._unload(); globalThis.idleCore._unload(); globalThis.idleCore = undefined; }
   });
 
+  await t('plan preset: Truck Chain preset is registered, selectable, and includes all 31 Truck chain items', () => {
+    const disk = {};
+    globalThis.localStorage = { getItem: (k) => disk[k] ?? null, setItem: (k, v) => { disk[k] = String(v); }, removeItem: (k) => { delete disk[k]; } };
+    try {
+      const { ap } = loadBoth();
+      const P = globalThis.idleCore.plans;
+      assert.deepStrictEqual(P.list().map((p) => p.id), ['xeraphire', 'truck-chain']);
+      assert.strictEqual(ap.cfg.plan, 'xeraphire', 'default preset stays xeraphire');
+      assert.deepStrictEqual(ap.tune({ plan: 'truck-chain' }).applied, ['plan']);
+      assert.strictEqual(ap.cfg.plan, 'truck-chain');
+      const tc = P.get('truck-chain');
+      assert.ok(!tc.early.unlocks.some((u) => u.b === 'Paper Mill'), 'early unlocks skip Paper Mill');
+      assert.ok(tc.core.unlocks.includes('Chemical Plant'), 'core unlocks include Chemical Plant');
+      assert.strictEqual(tc.core.directors.endgame.on, true, 'endgame director is on by default');
+      const needed = [
+        'Wood', 'Planks', 'Wooden Frame', 'Iron Ore', 'Coal', 'Iron Sheet', 'Iron Frame',
+        'Copper Ore', 'Copper Wire', 'Wired Frame', 'Bauxite', 'Aluminum Sheet', 'Light Frame',
+        'Steel Sheet', 'Crude Oil', 'Rubber', 'Plastic', 'Limestone', 'Sand', 'Glass',
+        'Lithium', 'Lubricant', 'Paint', 'Bolt', 'Gear', 'Belt', 'Chain', 'Battery',
+        'Tire', 'Combustion Engine', 'Truck',
+      ];
+      for (const item of needed) {
+        assert.ok(tc.core.engineItems.includes(item), 'engineItems includes ' + item);
+        assert.ok(tc.core.directors.cadence.tables.never.includes(item), 'cadence.never includes ' + item);
+      }
+    } finally { fresh(); delete globalThis.localStorage; }
+  });
+
   console.log(failed ? '\n' + failed + ' failed' : '\nall passed');
   process.exit(failed ? 1 : 0);
 })();
