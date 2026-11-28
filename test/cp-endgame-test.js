@@ -321,5 +321,114 @@ const FIN = () => ({ finished: true, E: [] });
     } finally { F.unload(); }
   });
 
+  await t('power-grid: powerGridPlan enforces 3:2 Coal Mine : Power Plant ratio and scales to Heartland 360-acre cap', () => {
+    globalThis.localStorage = F.mem({ 'earlyGame.v2': JSON.stringify({ cfg: { plan: 'power-grid' } }) });
+    try {
+      const { cp: pg } = F.load(['cp-buildout', 'cp-lab', 'cp-cadence', 'cp-endgame']);
+      assert.strictEqual(pg.cfg.dir_endgame, true, 'endgame on by default for power-grid');
+      assert.strictEqual(pg.cfg.dir_buildout, false, 'buildout off by default for power-grid');
+      const st = plain();
+      st.groups = {
+        1: { building: B('Lumber Camp'), region: 0, count: 1, recipe: Rc('Fell Wood'), equipped: 1 },
+        2: { building: B('Sawmill'), region: 0, count: 1, recipe: Rc('Saw Planks'), equipped: 1 },
+        3: { building: B('Workshop'), region: 0, count: 1, recipe: Rc('Assemble Wooden Frame'), equipped: 1 },
+        4: { building: B('Mine'), region: 0, count: 1, recipe: Rc('Mine Iron Ore'), equipped: 1 },
+        5: { building: B('Quarry'), region: 0, count: 1, recipe: Rc('Quarry Limestone'), equipped: 1 },
+        6: { building: B('Smelter'), region: 0, count: 1, recipe: Rc('Roll Iron Sheet'), equipped: 1 },
+        7: { building: B('Kiln'), region: 0, count: 1, recipe: Rc('Mix Concrete'), equipped: 1 },
+        8: { building: B('Power Plant'), region: 0, count: 2, recipe: Rc('Burn Coal'), equipped: 2 },
+        9: { building: B('Mine'), region: 0, count: 3, recipe: Rc('Mine Coal'), equipped: 3 },
+      };
+      st.building_pool = { 0: {} };
+      st.layouts = { [Rc('Burn Coal')]: { fx: { rate: 2 } }, [Rc('Mine Coal')]: { fx: { rate: 3 } } };
+      const plan = pg._endgame.powerGridPlan(view(pg, st), F.ctxOf({ tick: T0 }));
+      assert.strictEqual(plan.mwPerPlant, 50, 'Power Plant at x2 generates 50 MW');
+      assert.strictEqual(plan.coalPerPlantH, 360, 'Power Plant at x2 burns 360 Coal/h');
+      assert.strictEqual(plan.coalPerMineH, 240, 'Coal Mine at x3 produces 240 Coal/h');
+      assert.strictEqual(plan.needMinesNow, 3, '2 Power Plants require 3 Coal Mines (3:2 ratio)');
+      assert.strictEqual(plan.needMinesNext, 5, '3rd Power Plant requires 5 Coal Mines');
+      assert.strictEqual(plan.maxPlants, 57, '360-acre Heartland fits 57 Power Plants with support core');
+      assert.strictEqual(plan.maxMines, 86, '57 Power Plants pair with 86 Coal Mines');
+      assert.ok(plan.safeSellableMw >= 90, '2 x2 plants (100 MW) minus Smelter (1 MW) and reserve (5 MW) leaves >= 94 MW sellable');
+    } finally { F.unload(); }
+  });
+
+  await t('power-grid: powerGridDecide builds Coal Mines first, gates PostGridOffer on Coal buffer, posts once, and reclaims at 360-acre cap', () => {
+    globalThis.localStorage = F.mem({ 'earlyGame.v2': JSON.stringify({ cfg: { plan: 'power-grid' } }) });
+    try {
+      const st = endCorp();
+      st.unlocked_buildings = CAT.buildings.map((b) => b.id);
+      for (const it of CAT.items) st.stock[0][it.id] = 1e5;
+      st.stock[0][I('Coal')] = 0; // no Coal buffer yet
+      st.groups = {
+        1: { building: B('Lumber Camp'), region: 0, count: 1, recipe: Rc('Fell Wood'), equipped: 1 },
+        2: { building: B('Sawmill'), region: 0, count: 1, recipe: Rc('Saw Planks'), equipped: 1 },
+        3: { building: B('Workshop'), region: 0, count: 1, recipe: Rc('Assemble Wooden Frame'), equipped: 1 },
+        4: { building: B('Mine'), region: 0, count: 1, recipe: Rc('Mine Iron Ore'), equipped: 1 },
+        5: { building: B('Quarry'), region: 0, count: 1, recipe: Rc('Quarry Limestone'), equipped: 1 },
+        6: { building: B('Smelter'), region: 0, count: 1, recipe: Rc('Roll Iron Sheet'), equipped: 1 },
+        7: { building: B('Kiln'), region: 0, count: 1, recipe: Rc('Mix Concrete'), equipped: 1 },
+        8: { building: B('Power Plant'), region: 0, count: 1, recipe: Rc('Burn Coal'), equipped: 1 },
+      };
+      st.layouts = { [Rc('Burn Coal')]: { fx: { rate: 2 } } };
+      const { cp: pg, w } = F.boot(st, { deals: [], catalog: CAT, modules: ['cp-lab', 'cp-cadence', 'cp-endgame'] });
+      const ctx = F.ctxOf({ tick: T0, contracts: [] });
+
+      // 1. With 1 Power Plant (needs 2 Coal Mines) and 0 Coal Mines: applies mineX3 floor, then builds 2 Coal Mines
+      const rFloor = pg._endgame.endgameDecide(view(pg, st), ctx, FIN());
+      assert.strictEqual(rFloor.action?.steps[0].msg.type, 'EditLayout', 'applies mineX3 floor before first Coal Mine');
+      assert.strictEqual(rFloor.action?.steps[0].msg.recipe, Rc('Mine Coal'));
+      for (const s of rFloor.action.steps) w.ws.send(JSON.stringify(s.msg));
+      st.layouts[Rc('Mine Coal')] = { fx: { rate: 3 } };
+
+      const rMine1 = pg._endgame.endgameDecide(view(pg, st), ctx, FIN());
+      assert.strictEqual(rMine1.action?.steps.find((s) => s.msg.type === 'BuyBuilding')?.msg.building, B('Mine'), 'builds 1st Coal Mine before selling or adding plants');
+      for (const s of rMine1.action.steps) w.ws.send(JSON.stringify(s.msg));
+      const rMine1Rec = pg._endgame.endgameDecide(view(pg, st), ctx, FIN());
+      if (rMine1Rec.action?.steps[0].msg.type === 'SetRecipe') for (const s of rMine1Rec.action.steps) w.ws.send(JSON.stringify(s.msg));
+
+      const rMine2 = pg._endgame.endgameDecide(view(pg, st), ctx, FIN());
+      assert.strictEqual(rMine2.action?.steps.find((s) => s.msg.type === 'BuyBuilding')?.msg.building, B('Mine'), 'builds 2nd Coal Mine to reach 2/2 needed for x2 Power Plant');
+      for (const s of rMine2.action.steps) w.ws.send(JSON.stringify(s.msg));
+
+      // 2. Coal Mines now cover 1st Power Plant, but Coal stock is 0 (< 30 min buffer): scales next Coal Mine instead of posting offer
+      const rNoBuffer = pg._endgame.endgameDecide(view(pg, st), ctx, FIN());
+      assert.notStrictEqual(rNoBuffer.action?.steps[0].msg.type, 'PostGridOffer', 'does not post power offer while Coal buffer < 30 min');
+
+      // 3. Give >= 30 min Coal buffer (180+ Coal): posts PostGridOffer for safe sellable MW, and does not double-post
+      st.stock[0][I('Coal')] = 500;
+      const rOffer = pg._endgame.endgameDecide(view(pg, st), ctx, FIN());
+      assert.strictEqual(rOffer.action?.steps[0].msg.type, 'PostGridOffer', 'posts PostGridOffer once Coal buffer >= 30 min');
+      assert.strictEqual(rOffer.action?.steps[0].msg.utility, 'power');
+      assert.strictEqual(rOffer.action?.steps[0].msg.rate, 850);
+      assert.ok(rOffer.action?.steps[0].msg.capacity >= 25);
+      for (const s of rOffer.action.steps) { w.ws.send(JSON.stringify(s.msg)); assert.ok(s.until(view(pg, st))); }
+
+      const rAfterOffer = pg._endgame.endgameDecide(view(pg, st), ctx, FIN());
+      assert.notStrictEqual(rAfterOffer.action?.steps[0].msg.type, 'PostGridOffer', 'does not double-post offer on next tick');
+
+      // 4. When contracts show buyers signed the offered MW, pendingOfferMw drops accordingly
+      const postedCap = rOffer.action.steps[0].msg.capacity;
+      const ctxSigned = F.ctxOf({
+        tick: T0, mem: ctx.mem,
+        contracts: [{ id: 1, seller: st.ssi.corp_id, buyer: 99, utility: 'power', amount: postedCap, region: 0, state: 'Active' }],
+      });
+      const rSigned = pg._endgame.endgameDecide(view(pg, st), ctxSigned, FIN());
+      assert.strictEqual(rSigned.readout.powerGrid.soldMw, postedCap);
+      assert.strictEqual(rSigned.readout.powerGrid.pendingOfferMw, 0);
+
+      // 5. At 360-acre cap (0 free acres) with pooled Farm + Grow Cotton Farms, demolishes pool first then reclaims Cotton Farms
+      st.land_bought[0] = 360 - 25;
+      st.groups[960] = { building: B('Farm'), region: 0, count: 338, recipe: Rc('Grow Cotton'), name: 'Grow Cotton' };
+      st.building_pool = { 0: { [B('Farm')]: 1 } };
+      const rDemolish = pg._endgame.endgameDecide(view(pg, st), ctxSigned, FIN());
+      assert.strictEqual(rDemolish.action?.steps[0].msg.type, 'DemolishBuilding', 'demolishes non-needed pool building first at 360-acre cap');
+      for (const s of rDemolish.action.steps) w.ws.send(JSON.stringify(s.msg));
+      const rReclaim = pg._endgame.endgameDecide(view(pg, st), ctxSigned, FIN());
+      assert.strictEqual(rReclaim.action?.steps[0].msg.type, 'UnassignBuildings', 'reclaims Grow Cotton at 360-acre cap once pool is empty');
+      assert.strictEqual(rReclaim.action?.steps[0].msg.group, 960);
+    } finally { F.unload(); }
+  });
+
   done();
 })();

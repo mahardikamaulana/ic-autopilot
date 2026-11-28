@@ -175,6 +175,7 @@ export function createDecide(core, cfg, S, deps) {
     { name: 'Saw x2', rate: 2, recipes: ['Saw Planks'], cells: core.floorDesigns.sawX2 },
     { name: 'Smelt x3', rate: 3, recipes: ['Roll Iron Sheet', 'Roll Steel Sheet', 'Roll Aluminum Sheet', 'Draw Copper Wire'], cells: core.floorDesigns.smeltX3 },
     { name: 'Kiln x3', rate: 3, recipes: ['Mix Concrete', 'Blow Glass'], cells: core.floorDesigns.kilnX3 },
+    { name: 'Power x2', rate: 2, recipes: ['Burn Coal'], cells: core.floorDesigns.powerX2 },
     { name: 'Frame Timber x5', rate: 5, recipes: ['Assemble Wooden Frame'], cells: WORKSHOP_V1 },
     { name: 'Workshop v1 x5', rate: 5, fits: (s, r) => (FURNITURE_V1.has(s.recipe(r)?.name) ? unpack(WORKSHOP_V1) : null) },
     { name: 'Rivet x3', rate: 3, recipes: ['Assemble Iron Frame'], cells: RIVET_X3 },

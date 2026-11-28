@@ -8,15 +8,16 @@ export const MAX_POWER = 200;
 export const ID_NAMES = {
   building: {
     CAMP: 'Lumber Camp', MINE: 'Mine', QUARRY: 'Quarry', SAWMILL: 'Sawmill', SMELTER: 'Smelter', KILN: 'Kiln', WORKSHOP: 'Workshop',
-    FARM: 'Farm', LAB: 'Manufacturing Lab', FACTORY: 'Factory', PAPER_MILL: 'Paper Mill', DISPATCH: 'Dispatch Office',
+    FARM: 'Farm', LAB: 'Manufacturing Lab', FACTORY: 'Factory', POWER_PLANT: 'Power Plant', PAPER_MILL: 'Paper Mill', DISPATCH: 'Dispatch Office',
   },
   recipe: {
     FELL_WOOD: 'Fell Wood', MINE_IRON: 'Mine Iron Ore', MINE_COAL: 'Mine Coal', LIMESTONE: 'Quarry Limestone', SAW_PLANKS: 'Saw Planks',
     IRON_SHEET: 'Roll Iron Sheet', FRAME_TIMBER: 'Assemble Wooden Frame', RIVET: 'Assemble Iron Frame', GROW_COTTON: 'Grow Cotton', MINE_GOLD: 'Mine Gold Ore', MIX_CONCRETE: 'Mix Concrete',
+    BURN_COAL: 'Burn Coal',
   },
   item: {
-    MONEY: 'Money', CD: 'Construction Data', LD: 'Logistics Data', MD: 'Manufacturing Data', RD: 'Research Data', WOOD: 'Wood', PLANKS: 'Planks',
-    COTTON: 'Cotton', WFRAME: 'Wooden Frame', IFRAME: 'Iron Frame',
+    MONEY: 'Money', CD: 'Construction Data', LD: 'Logistics Data', MD: 'Manufacturing Data', RD: 'Research Data', WOOD: 'Wood', COAL: 'Coal', PLANKS: 'Planks',
+    CONCRETE: 'Concrete', COTTON: 'Cotton', WFRAME: 'Wooden Frame', IFRAME: 'Iron Frame',
   },
 };
 
@@ -32,14 +33,14 @@ export function createSnapshot(core, cfg, deps) {
   const courierCU = () => core.courierCU?.() ?? COURIER_CU;
 
   let MONEY = 0, CD = 24, LD = 111, MD = 25, RD = 26;
-  let WOOD = 1, PLANKS = 9, COTTON = 76, WFRAME = 41, IFRAME = 42;
-  const B = { CAMP: 0, MINE: 1, QUARRY: 2, SAWMILL: 4, SMELTER: 5, KILN: 6, WORKSHOP: 8, FARM: 10, LAB: 14, FACTORY: 15, PAPER_MILL: 23, DISPATCH: 36 };
-  const R = { FELL_WOOD: 0, MINE_IRON: 1, MINE_COAL: 2, LIMESTONE: 5, SAW_PLANKS: 8, IRON_SHEET: 9, FRAME_TIMBER: 37, RIVET: 38, GROW_COTTON: 79, MINE_GOLD: 95, MIX_CONCRETE: 13 };
-  const FALLBACK = { building: { ...B }, recipe: { ...R }, item: { MONEY, CD, LD, MD, RD, WOOD, PLANKS, COTTON, WFRAME, IFRAME } };
+  let WOOD = 1, COAL = 3, PLANKS = 9, CONCRETE = 14, COTTON = 76, WFRAME = 41, IFRAME = 42;
+  const B = { CAMP: 0, MINE: 1, QUARRY: 2, SAWMILL: 4, SMELTER: 5, KILN: 6, WORKSHOP: 8, FARM: 10, LAB: 14, FACTORY: 15, POWER_PLANT: 19, PAPER_MILL: 23, DISPATCH: 36 };
+  const R = { FELL_WOOD: 0, MINE_IRON: 1, MINE_COAL: 2, LIMESTONE: 5, SAW_PLANKS: 8, IRON_SHEET: 9, FRAME_TIMBER: 37, RIVET: 38, GROW_COTTON: 79, MINE_GOLD: 95, MIX_CONCRETE: 13, BURN_COAL: 72 };
+  const FALLBACK = { building: { ...B }, recipe: { ...R }, item: { MONEY, CD, LD, MD, RD, WOOD, COAL, PLANKS, CONCRETE, COTTON, WFRAME, IFRAME } };
 
   const bId = (n) => B[keyOf('building', n)];
   const rId = (n) => (n == null ? null : R[keyOf('recipe', n)]);
-  const iId = (n) => ({ MONEY, CD, LD, MD, RD, WOOD, PLANKS, COTTON, WFRAME, IFRAME })[keyOf('item', n)];
+  const iId = (n) => ({ MONEY, CD, LD, MD, RD, WOOD, COAL, PLANKS, CONCRETE, COTTON, WFRAME, IFRAME })[keyOf('item', n)];
 
   const idMissing = [];
   let idsOf = null;
@@ -60,7 +61,7 @@ export function createSnapshot(core, cfg, deps) {
     for (const k of Object.keys(R)) R[k] = find('recipe', c.recipes, k);
     const it = {};
     for (const k of Object.keys(ID_NAMES.item)) it[k] = find('item', c.items, k);
-    ({ MONEY, CD, LD, MD, RD, WOOD, PLANKS, COTTON, WFRAME, IFRAME } = it);
+    ({ MONEY, CD, LD, MD, RD, WOOD, COAL, PLANKS, CONCRETE, COTTON, WFRAME, IFRAME } = it);
     onTables?.();
   }
 

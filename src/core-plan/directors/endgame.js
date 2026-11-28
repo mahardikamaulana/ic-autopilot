@@ -67,7 +67,7 @@ export function registerEndgameDirector(cp, core) {
     if (!m) return null;
     const o = m.get(), mine = new Set(o.egMine ?? []), user = new Set(o.egUser ?? []);
     const note = (gid, add) => () => { const s = new Set(m.get().egMine ?? []); if (add) s.add(gid); else s.delete(gid); m.set({ egMine: [...s] }); };
-    const met = (n) => v.has(n) >= TARGETS.find(([x]) => x === n)[1];
+    const met = (n) => { const row = TARGETS.find(([x]) => x === n); return row ? v.has(n) >= row[1] : false; };
     const act = (g, why, paused) => ({
       id: 'eg:pause:' + g.id + ':' + paused,
       text: 'endgame stock gate (' + why + '): ' + (paused ? 'pause' : 'resume') + ' group ' + g.id,
@@ -187,7 +187,7 @@ export function registerEndgameDirector(cp, core) {
     return best;
   }
 
-  function reclaimStep(v, needAcres, nodes) {
+  function reclaimStep(v, needAcres, nodes, reclaimRecipes = ET.scale?.reclaimRecipes ?? []) {
     const needPool = new Set(nodes.filter((n) => n.have < n.want).map((n) => n.b));
     for (const [bs, count] of Object.entries(v.pool)) {
       const b = +bs;
@@ -201,7 +201,7 @@ export function registerEndgameDirector(cp, core) {
         },
       };
     }
-    for (const rn of ET.scale?.reclaimRecipes ?? []) {
+    for (const rn of reclaimRecipes) {
       const rId = v.idR(rn);
       if (rId == null) continue;
       const g = v.groups.find((x) => x.recipe === rId && x.count > 0);
@@ -229,6 +229,204 @@ export function registerEndgameDirector(cp, core) {
       };
     }
     return { wait: 'Heartland at cap (' + ACRE_CAP + ' acres): need ' + needAcres + ' acre(s) and no reclaimable buildings left' };
+  }
+
+  function ensureNodeStep(v, ctx, node, reclaimRecipes, nodes) {
+    const bare = v.groups.find((g) => g.building === node.b && g.count > 0 && g.recipe == null && g.name === node.rn);
+    if (bare) return { action: setRecipe(v, bare, node.r) };
+    if (node.have >= node.want) return null;
+    const label = node.bn + ' (' + node.rn + ') ' + (node.have + 1) + '/' + node.want;
+    if (node.floorSpec && !v.st.layouts?.[node.r.id] && node.have === 0) {
+      const obj = cp._floorObj(node.floorSpec.key);
+      if (obj) {
+        return cp._floorAction(ctx, 'endgame', node.r.id, node.r, obj, label + ': the server did not apply the ' + node.floorSpec.label,
+          { id: 'eg:floor:' + node.r.id, text: 'endgame: apply the ' + node.floorSpec.label + ' to ' + node.rn + ' (before its first ' + node.bn + ')' });
+      }
+    }
+    if ((v.pool[node.b] ?? 0) > 0) {
+      const g = groupsOn(v, node.b, node.r.id).sort((a, z) => z.count - a.count)[0];
+      if (g) {
+        const c0 = g.count;
+        return {
+          action: {
+            id: 'eg:assign:' + node.b + ':' + g.id,
+            text: 'endgame: assign 1 ' + node.bn + ' from pool to ' + node.rn,
+            steps: [{ msg: { type: 'AssignBuildings', group: g.id, amount: 1 }, until: (x) => (x.groups.find((y) => y.id === g.id)?.count ?? 0) >= c0 + 1 }],
+          },
+        };
+      }
+      const ids = new Set(v.groups.map((x) => x.id));
+      return {
+        action: {
+          id: 'eg:group:' + node.b + ':' + node.r.id,
+          text: 'endgame: create group "' + node.rn + '" from pool ' + node.bn,
+          steps: [{ msg: { type: 'CreateGroup', building: node.b, amount: 1, name: node.rn, region: REGION }, until: (x) => x.groups.some((y) => !ids.has(y.id) && y.building === node.b) }],
+        },
+      };
+    }
+    const acresShort = Math.max(0, cfg.bufferAcres + v.bld(node.b).acres - v.freeAcres);
+    if (v.acresOwned + acresShort > ACRE_CAP) return reclaimStep(v, acresShort, nodes, reclaimRecipes);
+    return buyStep(v, ctx, node.bn, node.r, label);
+  }
+
+  function powerGridPlan(v, ctx = {}) {
+    const pg = ET.powerGrid;
+    if (!pg) return null;
+    const plantB = v.idB(pg.plantBuilding), plantR = v.C.recipes[v.idR(pg.plantRecipe)];
+    const fuelB = v.idB(pg.fuelBuilding), fuelR = v.C.recipes[v.idR(pg.fuelRecipe)];
+    if (plantB == null || !plantR || fuelB == null || !fuelR) return null;
+    const plantRate = v.st.layouts?.[plantR.id]?.fx?.rate ?? pg.plantFloor?.rate ?? 1;
+    const mwPerPlant = (plantR.generates?.power ?? 25) * plantRate;
+    const coalId = v.idI('Coal');
+    const coalPerRun = plantR.inputs?.find((i) => i.item === coalId)?.amount ?? 30;
+    const coalPerPlantH = (7200 / plantR.ticks) * coalPerRun * plantRate;
+    const fuelRate = v.st.layouts?.[fuelR.id]?.fx?.rate ?? pg.fuelFloor?.rate ?? 1;
+    const coalOutAmt = fuelR.outputs?.[0]?.amount ?? 2;
+    const coalPerMineH = (7200 / fuelR.ticks) * coalOutAmt * fuelRate;
+
+    const havePlants = groupsOn(v, plantB, plantR.id).reduce((a, g) => a + g.count, 0);
+    const haveCoalMines = groupsOn(v, fuelB, fuelR.id).reduce((a, g) => a + g.count, 0);
+    const needMinesNow = havePlants > 0 ? Math.ceil((havePlants * coalPerPlantH) / coalPerMineH - 1e-9) : 0;
+    const needMinesNext = Math.ceil(((havePlants + 1) * coalPerPlantH) / coalPerMineH - 1e-9);
+
+    const reclaimIds = new Set((pg.reclaimRecipes ?? []).map((rn) => v.idR(rn)).filter((id) => id != null));
+    const fixedKeys = new Set([plantB + ':' + plantR.id, fuelB + ':' + fuelR.id]);
+    let fixedAcres = 0;
+    for (const g of v.groups) {
+      if (!(g.count > 0)) continue;
+      if (g.recipe != null && (fixedKeys.has(g.building + ':' + g.recipe) || reclaimIds.has(g.recipe))) continue;
+      fixedAcres += g.count * (v.bld(g.building).acres ?? 1);
+    }
+    for (const s of pg.support ?? []) {
+      const sb = v.idB(s.b), sr = v.idR(s.r);
+      if (sb == null || sr == null) continue;
+      const have = groupsOn(v, sb, sr).reduce((a, g) => a + g.count, 0);
+      if (have < s.min) fixedAcres += (s.min - have) * (v.bld(sb).acres ?? 1);
+    }
+
+    const usableAcres = Math.max(0, ACRE_CAP - cfg.bufferAcres - fixedAcres);
+    const plantAcres = v.bld(plantB).acres ?? 3, fuelAcres = v.bld(fuelB).acres ?? 2;
+    let maxPlants = 0, maxMines = 0;
+    for (let p = 1; p <= 200; p++) {
+      const m = Math.ceil((p * coalPerPlantH) / coalPerMineH - 1e-9);
+      if (p * plantAcres + m * fuelAcres <= usableAcres) { maxPlants = p; maxMines = m; }
+      else break;
+    }
+
+    const pm = core.powerMeasure('power', REGION, v.st, v.catalog, ctx.tick ?? 0, ctx.contracts ?? []);
+    const genMw = pm.gen > 0 ? pm.gen : havePlants * mwPerPlant;
+    const ownLoadMw = pm.load + pm.waiting + pm.unequipped + pm.starved;
+    const soldMw = pm.sold;
+    const reserveMw = cfg.powerReserveMw ?? pg.offer?.reserveMw ?? 5;
+    const safeSellableMw = Math.max(0, Math.floor(genMw - ownLoadMw - reserveMw));
+    const coalPerMin = (havePlants * coalPerPlantH) / 60;
+    const coalStock = coalId != null ? stockOf(v, coalId) : 0;
+    const coalStockMin = coalPerMin > 0 ? coalStock / coalPerMin : (coalStock > 0 ? Infinity : 0);
+
+    return {
+      plantB, plantR, fuelB, fuelR, plantRate, mwPerPlant, coalPerPlantH, fuelRate, coalPerMineH,
+      havePlants, haveCoalMines, needMinesNow, needMinesNext, maxPlants, maxMines, usableAcres,
+      genMw, ownLoadMw, soldMw, reserveMw, safeSellableMw, coalStock, coalStockMin,
+    };
+  }
+
+  function powerGridDecide(v, ctx, out, checklist) {
+    const pg = ET.powerGrid;
+    const plan = powerGridPlan(v, ctx);
+    if (!plan) return { wait: 'manual: Power Grid catalog entries missing', readout: { checklist } };
+
+    const m = ctx.mem?.('endgame');
+    const mem = m?.get?.() ?? {};
+    const prevSold = mem.pgLastSoldMw ?? 0;
+    let pendingOfferMw = mem.pgOfferedMw ?? 0;
+    if (plan.soldMw > prevSold) {
+      pendingOfferMw = Math.max(0, pendingOfferMw - (plan.soldMw - prevSold));
+      m?.set({ pgOfferedMw: pendingOfferMw, pgLastSoldMw: plan.soldMw });
+    } else if (plan.soldMw < prevSold) {
+      m?.set({ pgLastSoldMw: plan.soldMw });
+    }
+    const unofferedMw = Math.max(0, plan.safeSellableMw - plan.soldMw - pendingOfferMw);
+    const readout = {
+      checklist,
+      powerGrid: {
+        havePlants: plan.havePlants, maxPlants: plan.maxPlants,
+        haveCoalMines: plan.haveCoalMines, needMinesNow: plan.needMinesNow, maxMines: plan.maxMines,
+        genMw: plan.genMw, ownLoadMw: plan.ownLoadMw, soldMw: plan.soldMw,
+        pendingOfferMw, safeSellableMw: plan.safeSellableMw, unofferedMw,
+        coalStockMin: Number.isFinite(plan.coalStockMin) ? Math.round(plan.coalStockMin) : null,
+      },
+    };
+
+    const mineNode = {
+      b: plan.fuelB, bn: pg.fuelBuilding, r: plan.fuelR, rn: pg.fuelRecipe,
+      have: plan.haveCoalMines, want: Math.max(plan.needMinesNow, plan.needMinesNext), floorSpec: pg.fuelFloor,
+    };
+    const plantNode = {
+      b: plan.plantB, bn: pg.plantBuilding, r: plan.plantR, rn: pg.plantRecipe,
+      have: plan.havePlants, want: plan.maxPlants, floorSpec: pg.plantFloor,
+    };
+    const supportNodes = (pg.support ?? []).map((s) => {
+      const b = v.idB(s.b), r = v.C.recipes[v.idR(s.r)];
+      const have = b != null && r ? groupsOn(v, b, r.id).reduce((a, g) => a + g.count, 0) : 0;
+      return { b, bn: s.b, r, rn: s.r, have, want: s.min, floorSpec: s.floor };
+    }).filter((n) => n.b != null && n.r != null);
+    const allNodes = [...supportNodes, mineNode, plantNode];
+
+    for (const n of [plantNode, mineNode, ...supportNodes]) {
+      const bare = v.groups.find((g) => g.building === n.b && g.count > 0 && g.recipe == null && g.name === n.rn);
+      if (bare) return { action: setRecipe(v, bare, n.r), readout };
+    }
+
+    for (const sNode of supportNodes) {
+      if (sNode.have >= sNode.want || !v.unlocked(sNode.bn)) continue;
+      const r = ensureNodeStep(v, ctx, sNode, pg.reclaimRecipes, allNodes);
+      if (r) return { ...r, readout };
+    }
+
+    if (plan.haveCoalMines < plan.needMinesNow) {
+      const r = ensureNodeStep(v, ctx, { ...mineNode, want: plan.needMinesNow }, pg.reclaimRecipes, allNodes);
+      if (r) return { ...r, readout };
+    }
+
+    const minChunkMw = cfg.powerMinChunkMw ?? pg.offer?.minChunkMw ?? 25;
+    const coalBufferMin = cfg.powerCoalBufferMin ?? pg.offer?.coalBufferMin ?? 30;
+    if (cfg.powerSellAuto !== false && plan.havePlants > 0 && plan.haveCoalMines >= plan.needMinesNow
+        && plan.coalStockMin >= coalBufferMin && unofferedMw >= minChunkMw) {
+      const rate = cfg.powerOfferRate ?? pg.offer?.rate ?? 850;
+      const duration = cfg.powerOfferDuration ?? pg.offer?.duration ?? 172800;
+      const graceTicks = cfg.powerOfferGraceTicks ?? pg.offer?.graceTicks ?? 120;
+      const t0 = v.mutTick ?? 0;
+      const action = {
+        id: 'eg:powerOffer:' + unofferedMw + ':' + t0,
+        text: 'power-grid: post power offer for ' + unofferedMw + ' MW at ' + usd(rate) + '/MW/10m',
+        steps: [{
+          msg: { type: 'PostGridOffer', region: REGION, utility: 'power', capacity: unofferedMw, rate, duration, grace_ticks: graceTicks },
+          until: (x) => (x.mutTick ?? 0) > t0,
+        }],
+      };
+      if (m) {
+        confirmed(action, () => {
+          const cur = m.get();
+          m.set({ pgOfferedMw: (cur.pgOfferedMw ?? 0) + unofferedMw, pgLastSoldMw: plan.soldMw });
+        });
+      }
+      return { action, readout };
+    }
+
+    if (plan.havePlants < plan.maxPlants) {
+      if (plan.haveCoalMines < plan.needMinesNext) {
+        const r = ensureNodeStep(v, ctx, { ...mineNode, want: plan.needMinesNext }, pg.reclaimRecipes, allNodes);
+        if (r) return { ...r, readout };
+      }
+      const r = ensureNodeStep(v, ctx, { ...plantNode, want: plan.havePlants + 1 }, pg.reclaimRecipes, allNodes);
+      if (r) return { ...r, readout };
+    }
+
+    return {
+      wait: 'Power Grid at max capacity: ' + plan.genMw + ' MW (' + plan.havePlants + '/' + plan.maxPlants + ' plants, '
+        + plan.haveCoalMines + ' coal mines, ' + plan.soldMw + ' MW sold' + (pendingOfferMw > 0 ? ', ' + pendingOfferMw + ' MW offered' : '') + ')',
+      readout,
+    };
   }
 
   function scaleDecide(v, ctx, out, checklist) {
@@ -329,6 +527,7 @@ export function registerEndgameDirector(cp, core) {
       const r = gateStep(v, ctx, 'resume');
       return { ...(r ?? {}), wait: r?.wait ?? (r?.action ? undefined : 'end conditions E1-E5 not all true'), readout: { checklist } };
     }
+    if (ET.powerGrid) return powerGridDecide(v, ctx, out, checklist);
     if (ET.scale) return scaleDecide(v, ctx, out, checklist);
     const b = v.idB('Refinery'), t = b == null ? null : v.N.techs.find((x) => x.building === b), cost = t?.cost ?? cp._refineryCd;
     const preOk = !t?.requires || !!v.st.unlocked_buildings?.includes(t.requires);
@@ -363,5 +562,5 @@ export function registerEndgameDirector(cp, core) {
     whenOff: (v, ctx) => gateStep(v, ctx, 'off'),
     duties: () => [{ duty: 'endgame: Assembly Plant, copper Mines, wire Smelter, stock gates, Refinery start (off unless cfg.dir_endgame)', owner: 'Core plan', done: cfg.dir_endgame === true }],
   });
-  cp._endgame = { endgameDecide, gateStep, egContext, CHAIN, MINES_PER_SMELTER, solveChain, maxTier, reclaimStep, scaleDecide };
+  cp._endgame = { endgameDecide, gateStep, egContext, CHAIN, MINES_PER_SMELTER, solveChain, maxTier, reclaimStep, scaleDecide, powerGridPlan, powerGridDecide };
 }

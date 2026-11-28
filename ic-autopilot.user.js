@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         IC Autopilot
 // @namespace    idlecorp-toolkit
-// @version      3.0.2
+// @version      3.0.3
 // @author       XPARAD0X
 // @description  Early-game Autopilot, CD Farm (Construction Data by building and demolishing buildings; Auto picks the cheapest source itself), Lab runner (keeps the Manufacturing Labs researching), Auto ship (an "Auto ship" button on every distributor bid), Auto utilities (an "Auto" switch that keeps the power and water subscriptions at what the groups need), Core plan, Keep online (keeps the socket alive while the tab is hidden), Module watch (alerts when a listed module matches a saved filter; never buys) and Auto modules (arranges the modules over the group sockets for the most value) for IdleCorp, each with a panel, menu or switch in the game UI. Everything runs live by default.
 // @homepageURL  https://github.com/mahardikamaulana/ic-autopilot
@@ -587,7 +587,8 @@
     mineX3: "0,0:121:0 0,1:121:0 1,0:123:0 1,1:123:0 2,0:127:0 2,1:123:3 3,0:123:0 4,0:123:0 4,1:121:0",
     sawX2: "0,0:123:1 0,1:123:0 1,0:123:0 1,1:126:0 2,0:123:0 2,1:123:0 3,0:114:0 3,1:114:0 5,0:123:0 5,1:123:0",
     smeltX3: "0,0:123:1 0,1:127:1 0,2:123:1 0,3:123:0 1,0:113:0 1,2:123:3 1,3:126:0 2,3:123:0 3,0:123:0 3,2:123:0 3,3:126:0 4,0:123:0 4,1:113:0 4,3:123:0 5,0:123:0 5,3:123:0 6,0:123:0 6,1:123:0 6,2:113:0 7,0:123:0 7,1:123:0 8,0:123:0 8,1:123:0 8,2:123:0 9,0:114:0 9,1:114:0 9,2:114:0",
-    kilnX3: "0,0:123:1 0,1:127:1 0,2:123:1 0,3:123:0 1,0:113:0 1,2:123:3 1,3:126:0 2,3:123:0 3,0:123:0 3,2:123:0 3,3:126:0 4,0:123:0 4,1:113:0 4,3:123:0 5,0:123:0 5,3:123:0 6,0:123:0 6,1:123:0 6,2:113:0 7,0:123:0 7,1:123:0"
+    kilnX3: "0,0:123:1 0,1:127:1 0,2:123:1 0,3:123:0 1,0:113:0 1,2:123:3 1,3:126:0 2,3:123:0 3,0:123:0 3,2:123:0 3,3:126:0 4,0:123:0 4,1:113:0 4,3:123:0 5,0:123:0 5,3:123:0 6,0:123:0 6,1:123:0 6,2:113:0 7,0:123:0 7,1:123:0",
+    powerX2: "0,0:113:0 0,2:113:0 2,0:123:0 2,2:123:0 3,0:123:0 3,2:123:0 4,0:123:0 4,2:123:0 5,0:123:0 5,2:123:0 6,0:123:0 6,2:123:0 7,0:120:0 7,2:120:0"
   });
   var POWER_EVENT_TICKS = 14400;
   var POWER_DAY = 28800;
@@ -1426,7 +1427,151 @@
       }
     }
   };
-  var PLAN_LIST = [XERAPHIRE, TRUCK_CHAIN];
+  var POWER_GRID_ITEMS = [
+    "Wood",
+    "Planks",
+    "Wooden Frame",
+    "Iron Ore",
+    "Coal",
+    "Iron Sheet",
+    "Iron Frame",
+    "Limestone",
+    "Concrete",
+    "Copper Ore",
+    "Copper Wire",
+    "Battery"
+  ];
+  var POWER_GRID = {
+    id: "power-grid",
+    label: "Power Grid",
+    desc: "Ground up (0) to self-sufficient 24/7 power production (3:2 Coal Mines at x3 to Power Plants at x2), scaling to Heartland capacity and selling surplus power contracts.",
+    early: {
+      ...XERAPHIRE.early,
+      defaults: {
+        ...XERAPHIRE.early.defaults,
+        coalMines: 2,
+        labs: 0,
+        powerPlants: 1,
+        neverSell: [...XERAPHIRE.early.defaults.neverSell]
+      },
+      unlocks: XERAPHIRE.early.unlocks.filter((u) => !["Paper Mill", "Factory", "Manufacturing Lab"].includes(u.b)).map((u) => ({ ...u })).concat([{ b: "Power Plant", phase: 5 }]).sort((a, z) => Number(a.b === "Dispatch Office") - Number(z.b === "Dispatch Office")),
+      phases: XERAPHIRE.early.phases.map((p) => ({ ...p })),
+      done: { type: "all", of: [
+        { type: "ref", of: "requiredUnlocks" },
+        { type: "owned", of: ["Sawmill", "Workshop", "Mine", "Quarry", "Kiln", "Smelter", "Power Plant"] },
+        { type: "running", of: [["Power Plant", "Burn Coal"]] }
+      ] },
+      assign: [
+        ...XERAPHIRE.early.assign.map((a) => ({ ...a })),
+        { b: "Power Plant", task: "Burn Coal" }
+      ],
+      targets: [
+        ...XERAPHIRE.early.targets.filter((t) => t.b !== "Manufacturing Lab").map((t) => ({ ...t })),
+        { b: "Power Plant", recipe: "Burn Coal", have: "owned", target: { cfg: "powerPlants" } }
+      ],
+      rules: XERAPHIRE.early.rules.map((r) => ({ ...r })),
+      homeMade: [...XERAPHIRE.early.homeMade],
+      neverSell: [...XERAPHIRE.early.neverSell, "Coal", "Concrete"],
+      neverBuy: [...XERAPHIRE.early.neverBuy],
+      sell: {
+        autoShip: { ...XERAPHIRE.early.sell.autoShip },
+        always: [...XERAPHIRE.early.sell.always],
+        smallLoads: { items: [...XERAPHIRE.early.sell.smallLoads.items], until: [...XERAPHIRE.early.sell.smallLoads.until] },
+        reserve: { ...XERAPHIRE.early.sell.reserve }
+      },
+      booster: { ...XERAPHIRE.early.booster },
+      groupNames: { ...XERAPHIRE.early.groupNames, "Burn Coal": "Power Plant" },
+      checklist: [
+        ...XERAPHIRE.early.checklist.map((c) => ({ ...c })),
+        { label: "Power Plants", have: ["running", "Power Plant", "Burn Coal"], target: "Burn Coal" }
+      ]
+    },
+    core: {
+      ...XERAPHIRE.core,
+      defaults: {
+        ...XERAPHIRE.core.defaults,
+        land: false,
+        powerSellAuto: true,
+        powerOfferRate: 850,
+        powerOfferDuration: 172800,
+        powerOfferGraceTicks: 120,
+        powerMinChunkMw: 25,
+        powerReserveMw: 5,
+        powerCoalBufferMin: 30
+      },
+      unlocks: ["Battery Bank", "Substation"],
+      unlockGates: {},
+      engineItems: [...POWER_GRID_ITEMS],
+      start: [
+        {
+          id: "S1",
+          type: "earlyDone",
+          covers: ["S2", "S3"],
+          keep: { S3: ["Power Plant", "Burn Coal"] },
+          doneWhy: "Autopilot: Plan done",
+          okWhy: "S2-S3 hold",
+          noWhy: "Autopilot has not finished the Early-Game Plan, and S2-S3 do not all hold"
+        },
+        { id: "S2", type: "unlocked", of: ["Mine", "Quarry", "Sawmill", "Smelter", "Workshop", "Kiln", "Power Plant"] },
+        { id: "S3", type: "owned", of: ["Power Plant"] }
+      ],
+      stages: [
+        { id: "A", name: "start", when: { type: "startOk", ignore: [], strict: [], gate: "S1" } },
+        { id: "D", name: "Power Grid active", when: { type: "owned", of: ["Power Plant"] } }
+      ],
+      end: [
+        { id: "E1", name: "power plant built", type: "owned", of: ["Power Plant"], min: 1, okWhy: "Power Plant built" }
+      ],
+      landRule: { ...XERAPHIRE.core.landRule, later: [] },
+      land: { stages: [], cdBlock: null, buildoutBlock: null },
+      reserve: { stages: ["D", "END"], items: ["Wooden Frame", "Planks", "Coal", "Concrete"] },
+      directors: {
+        ...XERAPHIRE.core.directors,
+        buildout: { ...XERAPHIRE.core.directors.buildout, on: false },
+        retail: { ...XERAPHIRE.core.directors.retail, on: false },
+        expand: { ...XERAPHIRE.core.directors.expand, on: false },
+        lab: { ...XERAPHIRE.core.directors.lab, on: false },
+        ladder: { ...XERAPHIRE.core.directors.ladder, on: false },
+        cadence: {
+          order: 80,
+          defaults: { ...XERAPHIRE.core.directors.cadence.defaults },
+          tables: {
+            never: [...POWER_GRID_ITEMS],
+            targets: [["Coal", 400], ["Concrete", 100], ["Wooden Frame", 40], ["Iron Frame", 20]]
+          }
+        },
+        endgame: {
+          order: 90,
+          on: true,
+          tables: {
+            minesPerSmelter: 0,
+            smelters: 0,
+            chain: [],
+            powerGrid: {
+              plantBuilding: "Power Plant",
+              plantRecipe: "Burn Coal",
+              plantFloor: { key: "powerX2", label: "Power x2 floor", rate: 2 },
+              fuelBuilding: "Mine",
+              fuelRecipe: "Mine Coal",
+              fuelFloor: { key: "mineX3", label: "x3 merge floor", rate: 3 },
+              support: [
+                { b: "Lumber Camp", r: "Fell Wood", min: 1, floor: { key: "mineX3", label: "x3 merge floor", rate: 3 } },
+                { b: "Sawmill", r: "Saw Planks", min: 1, floor: { key: "sawX2", label: "Saw x2 floor", rate: 2 } },
+                { b: "Workshop", r: "Assemble Wooden Frame", min: 1, floor: { key: "workshopV1", label: "Frame Timber x5 floor", rate: 5 } },
+                { b: "Mine", r: "Mine Iron Ore", min: 1, floor: { key: "mineX3", label: "x3 merge floor", rate: 3 } },
+                { b: "Quarry", r: "Quarry Limestone", min: 1, floor: { key: "mineX3", label: "x3 merge floor", rate: 3 } },
+                { b: "Smelter", r: "Roll Iron Sheet", min: 1, floor: { key: "smeltX3", label: "Smelt x3 floor", rate: 3 } },
+                { b: "Kiln", r: "Mix Concrete", min: 1, floor: { key: "kilnX3", label: "Kiln x3 floor", rate: 3 } }
+              ],
+              reclaimRecipes: ["Grow Cotton", "Mine Gold Ore", "Assemble Iron Frame", "Make Bench", "Make Chair", "Make Table", "Make Bookshelf"],
+              offer: { rate: 850, duration: 172800, graceTicks: 120, minChunkMw: 25, reserveMw: 5, coalBufferMin: 30 }
+            }
+          }
+        }
+      }
+    }
+  };
+  var PLAN_LIST = [XERAPHIRE, TRUCK_CHAIN, POWER_GRID];
   function createPlans(W) {
     const savedPlan = () => {
       try {
@@ -14606,7 +14751,10 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
           s.delete(gid);
         m.set({ egMine: [...s] });
       };
-      const met = (n) => v.has(n) >= TARGETS.find(([x]) => x === n)[1];
+      const met = (n) => {
+        const row = TARGETS.find(([x]) => x === n);
+        return row ? v.has(n) >= row[1] : false;
+      };
       const act = (g, why, paused) => ({
         id: "eg:pause:" + g.id + ":" + paused,
         text: "endgame stock gate (" + why + "): " + (paused ? "pause" : "resume") + " group " + g.id,
@@ -14754,7 +14902,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       }
       return best;
     }
-    function reclaimStep(v, needAcres, nodes) {
+    function reclaimStep(v, needAcres, nodes, reclaimRecipes = ET.scale?.reclaimRecipes ?? []) {
       const needPool = new Set(nodes.filter((n) => n.have < n.want).map((n) => n.b));
       for (const [bs, count] of Object.entries(v.pool)) {
         const b = +bs;
@@ -14769,7 +14917,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
           }
         };
       }
-      for (const rn of ET.scale?.reclaimRecipes ?? []) {
+      for (const rn of reclaimRecipes) {
         const rId = v.idR(rn);
         if (rId == null)
           continue;
@@ -14801,6 +14949,241 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         };
       }
       return { wait: "Heartland at cap (" + ACRE_CAP + " acres): need " + needAcres + " acre(s) and no reclaimable buildings left" };
+    }
+    function ensureNodeStep(v, ctx, node, reclaimRecipes, nodes) {
+      const bare = v.groups.find((g) => g.building === node.b && g.count > 0 && g.recipe == null && g.name === node.rn);
+      if (bare)
+        return { action: setRecipe(v, bare, node.r) };
+      if (node.have >= node.want)
+        return null;
+      const label = node.bn + " (" + node.rn + ") " + (node.have + 1) + "/" + node.want;
+      if (node.floorSpec && !v.st.layouts?.[node.r.id] && node.have === 0) {
+        const obj = cp._floorObj(node.floorSpec.key);
+        if (obj) {
+          return cp._floorAction(ctx, "endgame", node.r.id, node.r, obj, label + ": the server did not apply the " + node.floorSpec.label, { id: "eg:floor:" + node.r.id, text: "endgame: apply the " + node.floorSpec.label + " to " + node.rn + " (before its first " + node.bn + ")" });
+        }
+      }
+      if ((v.pool[node.b] ?? 0) > 0) {
+        const g = groupsOn(v, node.b, node.r.id).sort((a, z) => z.count - a.count)[0];
+        if (g) {
+          const c0 = g.count;
+          return {
+            action: {
+              id: "eg:assign:" + node.b + ":" + g.id,
+              text: "endgame: assign 1 " + node.bn + " from pool to " + node.rn,
+              steps: [{ msg: { type: "AssignBuildings", group: g.id, amount: 1 }, until: (x) => (x.groups.find((y) => y.id === g.id)?.count ?? 0) >= c0 + 1 }]
+            }
+          };
+        }
+        const ids = new Set(v.groups.map((x) => x.id));
+        return {
+          action: {
+            id: "eg:group:" + node.b + ":" + node.r.id,
+            text: 'endgame: create group "' + node.rn + '" from pool ' + node.bn,
+            steps: [{ msg: { type: "CreateGroup", building: node.b, amount: 1, name: node.rn, region: REGION }, until: (x) => x.groups.some((y) => !ids.has(y.id) && y.building === node.b) }]
+          }
+        };
+      }
+      const acresShort = Math.max(0, cfg.bufferAcres + v.bld(node.b).acres - v.freeAcres);
+      if (v.acresOwned + acresShort > ACRE_CAP)
+        return reclaimStep(v, acresShort, nodes, reclaimRecipes);
+      return buyStep(v, ctx, node.bn, node.r, label);
+    }
+    function powerGridPlan(v, ctx = {}) {
+      const pg = ET.powerGrid;
+      if (!pg)
+        return null;
+      const plantB = v.idB(pg.plantBuilding), plantR = v.C.recipes[v.idR(pg.plantRecipe)];
+      const fuelB = v.idB(pg.fuelBuilding), fuelR = v.C.recipes[v.idR(pg.fuelRecipe)];
+      if (plantB == null || !plantR || fuelB == null || !fuelR)
+        return null;
+      const plantRate = v.st.layouts?.[plantR.id]?.fx?.rate ?? pg.plantFloor?.rate ?? 1;
+      const mwPerPlant = (plantR.generates?.power ?? 25) * plantRate;
+      const coalId = v.idI("Coal");
+      const coalPerRun = plantR.inputs?.find((i) => i.item === coalId)?.amount ?? 30;
+      const coalPerPlantH = 7200 / plantR.ticks * coalPerRun * plantRate;
+      const fuelRate = v.st.layouts?.[fuelR.id]?.fx?.rate ?? pg.fuelFloor?.rate ?? 1;
+      const coalOutAmt = fuelR.outputs?.[0]?.amount ?? 2;
+      const coalPerMineH = 7200 / fuelR.ticks * coalOutAmt * fuelRate;
+      const havePlants = groupsOn(v, plantB, plantR.id).reduce((a, g) => a + g.count, 0);
+      const haveCoalMines = groupsOn(v, fuelB, fuelR.id).reduce((a, g) => a + g.count, 0);
+      const needMinesNow = havePlants > 0 ? Math.ceil(havePlants * coalPerPlantH / coalPerMineH - 0.000000001) : 0;
+      const needMinesNext = Math.ceil((havePlants + 1) * coalPerPlantH / coalPerMineH - 0.000000001);
+      const reclaimIds = new Set((pg.reclaimRecipes ?? []).map((rn) => v.idR(rn)).filter((id) => id != null));
+      const fixedKeys = new Set([plantB + ":" + plantR.id, fuelB + ":" + fuelR.id]);
+      let fixedAcres = 0;
+      for (const g of v.groups) {
+        if (!(g.count > 0))
+          continue;
+        if (g.recipe != null && (fixedKeys.has(g.building + ":" + g.recipe) || reclaimIds.has(g.recipe)))
+          continue;
+        fixedAcres += g.count * (v.bld(g.building).acres ?? 1);
+      }
+      for (const s of pg.support ?? []) {
+        const sb = v.idB(s.b), sr = v.idR(s.r);
+        if (sb == null || sr == null)
+          continue;
+        const have = groupsOn(v, sb, sr).reduce((a, g) => a + g.count, 0);
+        if (have < s.min)
+          fixedAcres += (s.min - have) * (v.bld(sb).acres ?? 1);
+      }
+      const usableAcres = Math.max(0, ACRE_CAP - cfg.bufferAcres - fixedAcres);
+      const plantAcres = v.bld(plantB).acres ?? 3, fuelAcres = v.bld(fuelB).acres ?? 2;
+      let maxPlants = 0, maxMines = 0;
+      for (let p = 1;p <= 200; p++) {
+        const m = Math.ceil(p * coalPerPlantH / coalPerMineH - 0.000000001);
+        if (p * plantAcres + m * fuelAcres <= usableAcres) {
+          maxPlants = p;
+          maxMines = m;
+        } else
+          break;
+      }
+      const pm = core.powerMeasure("power", REGION, v.st, v.catalog, ctx.tick ?? 0, ctx.contracts ?? []);
+      const genMw = pm.gen > 0 ? pm.gen : havePlants * mwPerPlant;
+      const ownLoadMw = pm.load + pm.waiting + pm.unequipped + pm.starved;
+      const soldMw = pm.sold;
+      const reserveMw = cfg.powerReserveMw ?? pg.offer?.reserveMw ?? 5;
+      const safeSellableMw = Math.max(0, Math.floor(genMw - ownLoadMw - reserveMw));
+      const coalPerMin = havePlants * coalPerPlantH / 60;
+      const coalStock = coalId != null ? stockOf(v, coalId) : 0;
+      const coalStockMin = coalPerMin > 0 ? coalStock / coalPerMin : coalStock > 0 ? Infinity : 0;
+      return {
+        plantB,
+        plantR,
+        fuelB,
+        fuelR,
+        plantRate,
+        mwPerPlant,
+        coalPerPlantH,
+        fuelRate,
+        coalPerMineH,
+        havePlants,
+        haveCoalMines,
+        needMinesNow,
+        needMinesNext,
+        maxPlants,
+        maxMines,
+        usableAcres,
+        genMw,
+        ownLoadMw,
+        soldMw,
+        reserveMw,
+        safeSellableMw,
+        coalStock,
+        coalStockMin
+      };
+    }
+    function powerGridDecide(v, ctx, out, checklist) {
+      const pg = ET.powerGrid;
+      const plan = powerGridPlan(v, ctx);
+      if (!plan)
+        return { wait: "manual: Power Grid catalog entries missing", readout: { checklist } };
+      const m = ctx.mem?.("endgame");
+      const mem = m?.get?.() ?? {};
+      const prevSold = mem.pgLastSoldMw ?? 0;
+      let pendingOfferMw = mem.pgOfferedMw ?? 0;
+      if (plan.soldMw > prevSold) {
+        pendingOfferMw = Math.max(0, pendingOfferMw - (plan.soldMw - prevSold));
+        m?.set({ pgOfferedMw: pendingOfferMw, pgLastSoldMw: plan.soldMw });
+      } else if (plan.soldMw < prevSold) {
+        m?.set({ pgLastSoldMw: plan.soldMw });
+      }
+      const unofferedMw = Math.max(0, plan.safeSellableMw - plan.soldMw - pendingOfferMw);
+      const readout = {
+        checklist,
+        powerGrid: {
+          havePlants: plan.havePlants,
+          maxPlants: plan.maxPlants,
+          haveCoalMines: plan.haveCoalMines,
+          needMinesNow: plan.needMinesNow,
+          maxMines: plan.maxMines,
+          genMw: plan.genMw,
+          ownLoadMw: plan.ownLoadMw,
+          soldMw: plan.soldMw,
+          pendingOfferMw,
+          safeSellableMw: plan.safeSellableMw,
+          unofferedMw,
+          coalStockMin: Number.isFinite(plan.coalStockMin) ? Math.round(plan.coalStockMin) : null
+        }
+      };
+      const mineNode = {
+        b: plan.fuelB,
+        bn: pg.fuelBuilding,
+        r: plan.fuelR,
+        rn: pg.fuelRecipe,
+        have: plan.haveCoalMines,
+        want: Math.max(plan.needMinesNow, plan.needMinesNext),
+        floorSpec: pg.fuelFloor
+      };
+      const plantNode = {
+        b: plan.plantB,
+        bn: pg.plantBuilding,
+        r: plan.plantR,
+        rn: pg.plantRecipe,
+        have: plan.havePlants,
+        want: plan.maxPlants,
+        floorSpec: pg.plantFloor
+      };
+      const supportNodes = (pg.support ?? []).map((s) => {
+        const b = v.idB(s.b), r = v.C.recipes[v.idR(s.r)];
+        const have = b != null && r ? groupsOn(v, b, r.id).reduce((a, g) => a + g.count, 0) : 0;
+        return { b, bn: s.b, r, rn: s.r, have, want: s.min, floorSpec: s.floor };
+      }).filter((n) => n.b != null && n.r != null);
+      const allNodes = [...supportNodes, mineNode, plantNode];
+      for (const n of [plantNode, mineNode, ...supportNodes]) {
+        const bare = v.groups.find((g) => g.building === n.b && g.count > 0 && g.recipe == null && g.name === n.rn);
+        if (bare)
+          return { action: setRecipe(v, bare, n.r), readout };
+      }
+      for (const sNode of supportNodes) {
+        if (sNode.have >= sNode.want || !v.unlocked(sNode.bn))
+          continue;
+        const r = ensureNodeStep(v, ctx, sNode, pg.reclaimRecipes, allNodes);
+        if (r)
+          return { ...r, readout };
+      }
+      if (plan.haveCoalMines < plan.needMinesNow) {
+        const r = ensureNodeStep(v, ctx, { ...mineNode, want: plan.needMinesNow }, pg.reclaimRecipes, allNodes);
+        if (r)
+          return { ...r, readout };
+      }
+      const minChunkMw = cfg.powerMinChunkMw ?? pg.offer?.minChunkMw ?? 25;
+      const coalBufferMin = cfg.powerCoalBufferMin ?? pg.offer?.coalBufferMin ?? 30;
+      if (cfg.powerSellAuto !== false && plan.havePlants > 0 && plan.haveCoalMines >= plan.needMinesNow && plan.coalStockMin >= coalBufferMin && unofferedMw >= minChunkMw) {
+        const rate = cfg.powerOfferRate ?? pg.offer?.rate ?? 850;
+        const duration = cfg.powerOfferDuration ?? pg.offer?.duration ?? 172800;
+        const graceTicks = cfg.powerOfferGraceTicks ?? pg.offer?.graceTicks ?? 120;
+        const t0 = v.mutTick ?? 0;
+        const action = {
+          id: "eg:powerOffer:" + unofferedMw + ":" + t0,
+          text: "power-grid: post power offer for " + unofferedMw + " MW at " + usd(rate) + "/MW/10m",
+          steps: [{
+            msg: { type: "PostGridOffer", region: REGION, utility: "power", capacity: unofferedMw, rate, duration, grace_ticks: graceTicks },
+            until: (x) => (x.mutTick ?? 0) > t0
+          }]
+        };
+        if (m) {
+          confirmed(action, () => {
+            const cur = m.get();
+            m.set({ pgOfferedMw: (cur.pgOfferedMw ?? 0) + unofferedMw, pgLastSoldMw: plan.soldMw });
+          });
+        }
+        return { action, readout };
+      }
+      if (plan.havePlants < plan.maxPlants) {
+        if (plan.haveCoalMines < plan.needMinesNext) {
+          const r = ensureNodeStep(v, ctx, { ...mineNode, want: plan.needMinesNext }, pg.reclaimRecipes, allNodes);
+          if (r)
+            return { ...r, readout };
+        }
+        const r = ensureNodeStep(v, ctx, { ...plantNode, want: plan.havePlants + 1 }, pg.reclaimRecipes, allNodes);
+        if (r)
+          return { ...r, readout };
+      }
+      return {
+        wait: "Power Grid at max capacity: " + plan.genMw + " MW (" + plan.havePlants + "/" + plan.maxPlants + " plants, " + plan.haveCoalMines + " coal mines, " + plan.soldMw + " MW sold" + (pendingOfferMw > 0 ? ", " + pendingOfferMw + " MW offered" : "") + ")",
+        readout
+      };
     }
     function scaleDecide(v, ctx, out, checklist) {
       const sc = ET.scale;
@@ -14905,6 +15288,8 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         const r = gateStep(v, ctx, "resume");
         return { ...r ?? {}, wait: r?.wait ?? (r?.action ? undefined : "end conditions E1-E5 not all true"), readout: { checklist } };
       }
+      if (ET.powerGrid)
+        return powerGridDecide(v, ctx, out, checklist);
       if (ET.scale)
         return scaleDecide(v, ctx, out, checklist);
       const b = v.idB("Refinery"), t = b == null ? null : v.N.techs.find((x) => x.building === b), cost = t?.cost ?? cp._refineryCd;
@@ -14952,7 +15337,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       whenOff: (v, ctx) => gateStep(v, ctx, "off"),
       duties: () => [{ duty: "endgame: Assembly Plant, copper Mines, wire Smelter, stock gates, Refinery start (off unless cfg.dir_endgame)", owner: "Core plan", done: cfg.dir_endgame === true }]
     });
-    cp._endgame = { endgameDecide, gateStep, egContext, CHAIN, MINES_PER_SMELTER, solveChain, maxTier, reclaimStep, scaleDecide };
+    cp._endgame = { endgameDecide, gateStep, egContext, CHAIN, MINES_PER_SMELTER, solveChain, maxTier, reclaimStep, scaleDecide, powerGridPlan, powerGridDecide };
   }
 
   // src/core-plan/directors/index.js
@@ -14985,6 +15370,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       FARM: "Farm",
       LAB: "Manufacturing Lab",
       FACTORY: "Factory",
+      POWER_PLANT: "Power Plant",
       PAPER_MILL: "Paper Mill",
       DISPATCH: "Dispatch Office"
     },
@@ -14999,7 +15385,8 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       RIVET: "Assemble Iron Frame",
       GROW_COTTON: "Grow Cotton",
       MINE_GOLD: "Mine Gold Ore",
-      MIX_CONCRETE: "Mix Concrete"
+      MIX_CONCRETE: "Mix Concrete",
+      BURN_COAL: "Burn Coal"
     },
     item: {
       MONEY: "Money",
@@ -15008,7 +15395,9 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       MD: "Manufacturing Data",
       RD: "Research Data",
       WOOD: "Wood",
+      COAL: "Coal",
       PLANKS: "Planks",
+      CONCRETE: "Concrete",
       COTTON: "Cotton",
       WFRAME: "Wooden Frame",
       IFRAME: "Iron Frame"
@@ -15025,13 +15414,13 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     const W = typeof window !== "undefined" ? window : globalThis;
     const courierCU = () => core.courierCU?.() ?? COURIER_CU;
     let MONEY = 0, CD = 24, LD = 111, MD = 25, RD = 26;
-    let WOOD = 1, PLANKS = 9, COTTON = 76, WFRAME = 41, IFRAME = 42;
-    const B = { CAMP: 0, MINE: 1, QUARRY: 2, SAWMILL: 4, SMELTER: 5, KILN: 6, WORKSHOP: 8, FARM: 10, LAB: 14, FACTORY: 15, PAPER_MILL: 23, DISPATCH: 36 };
-    const R = { FELL_WOOD: 0, MINE_IRON: 1, MINE_COAL: 2, LIMESTONE: 5, SAW_PLANKS: 8, IRON_SHEET: 9, FRAME_TIMBER: 37, RIVET: 38, GROW_COTTON: 79, MINE_GOLD: 95, MIX_CONCRETE: 13 };
-    const FALLBACK = { building: { ...B }, recipe: { ...R }, item: { MONEY, CD, LD, MD, RD, WOOD, PLANKS, COTTON, WFRAME, IFRAME } };
+    let WOOD = 1, COAL = 3, PLANKS = 9, CONCRETE = 14, COTTON = 76, WFRAME = 41, IFRAME = 42;
+    const B = { CAMP: 0, MINE: 1, QUARRY: 2, SAWMILL: 4, SMELTER: 5, KILN: 6, WORKSHOP: 8, FARM: 10, LAB: 14, FACTORY: 15, POWER_PLANT: 19, PAPER_MILL: 23, DISPATCH: 36 };
+    const R = { FELL_WOOD: 0, MINE_IRON: 1, MINE_COAL: 2, LIMESTONE: 5, SAW_PLANKS: 8, IRON_SHEET: 9, FRAME_TIMBER: 37, RIVET: 38, GROW_COTTON: 79, MINE_GOLD: 95, MIX_CONCRETE: 13, BURN_COAL: 72 };
+    const FALLBACK = { building: { ...B }, recipe: { ...R }, item: { MONEY, CD, LD, MD, RD, WOOD, COAL, PLANKS, CONCRETE, COTTON, WFRAME, IFRAME } };
     const bId = (n) => B[keyOf("building", n)];
     const rId = (n) => n == null ? null : R[keyOf("recipe", n)];
-    const iId = (n) => ({ MONEY, CD, LD, MD, RD, WOOD, PLANKS, COTTON, WFRAME, IFRAME })[keyOf("item", n)];
+    const iId = (n) => ({ MONEY, CD, LD, MD, RD, WOOD, COAL, PLANKS, CONCRETE, COTTON, WFRAME, IFRAME })[keyOf("item", n)];
     const idMissing = [];
     let idsOf = null;
     let onTables = null;
@@ -15057,7 +15446,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       const it = {};
       for (const k of Object.keys(ID_NAMES.item))
         it[k] = find("item", c.items, k);
-      ({ MONEY, CD, LD, MD, RD, WOOD, PLANKS, COTTON, WFRAME, IFRAME } = it);
+      ({ MONEY, CD, LD, MD, RD, WOOD, COAL, PLANKS, CONCRETE, COTTON, WFRAME, IFRAME } = it);
       onTables?.();
     }
     const planOf = (id) => core.plans.get(id);
@@ -15517,6 +15906,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       { name: "Saw x2", rate: 2, recipes: ["Saw Planks"], cells: core.floorDesigns.sawX2 },
       { name: "Smelt x3", rate: 3, recipes: ["Roll Iron Sheet", "Roll Steel Sheet", "Roll Aluminum Sheet", "Draw Copper Wire"], cells: core.floorDesigns.smeltX3 },
       { name: "Kiln x3", rate: 3, recipes: ["Mix Concrete", "Blow Glass"], cells: core.floorDesigns.kilnX3 },
+      { name: "Power x2", rate: 2, recipes: ["Burn Coal"], cells: core.floorDesigns.powerX2 },
       { name: "Frame Timber x5", rate: 5, recipes: ["Assemble Wooden Frame"], cells: WORKSHOP_V1 },
       { name: "Workshop v1 x5", rate: 5, fits: (s, r) => FURNITURE_V1.has(s.recipe(r)?.name) ? unpack(WORKSHOP_V1) : null },
       { name: "Rivet x3", rate: 3, recipes: ["Assemble Iron Frame"], cells: RIVET_X3 },

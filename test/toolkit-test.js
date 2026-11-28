@@ -2023,7 +2023,7 @@ const loadUt = () => { fresh(); globalThis.autoUtil?._unload?.(); globalThis.aut
     try {
       const { ap } = loadBoth();
       const P = globalThis.idleCore.plans;
-      assert.deepStrictEqual(P.list().map((p) => p.id), ['xeraphire', 'truck-chain']);
+      assert.deepStrictEqual(P.list().map((p) => p.id), ['xeraphire', 'truck-chain', 'power-grid']);
       assert.strictEqual(ap.cfg.plan, 'xeraphire', 'default preset stays xeraphire');
       assert.deepStrictEqual(ap.tune({ plan: 'truck-chain' }).applied, ['plan']);
       assert.strictEqual(ap.cfg.plan, 'truck-chain');
@@ -2042,6 +2042,19 @@ const loadUt = () => { fresh(); globalThis.autoUtil?._unload?.(); globalThis.aut
         assert.ok(tc.core.engineItems.includes(item), 'engineItems includes ' + item);
         assert.ok(tc.core.directors.cadence.tables.never.includes(item), 'cadence.never includes ' + item);
       }
+
+      assert.deepStrictEqual(ap.tune({ plan: 'power-grid' }).applied, ['plan']);
+      assert.strictEqual(ap.cfg.plan, 'power-grid');
+      const pg = P.get('power-grid');
+      assert.ok(pg.early.unlocks.some((u) => u.b === 'Power Plant'), 'power-grid early unlocks include Power Plant');
+      for (const skip of ['Paper Mill', 'Factory', 'Manufacturing Lab']) {
+        assert.ok(!pg.early.unlocks.some((u) => u.b === skip), 'power-grid early unlocks skip ' + skip);
+      }
+      assert.ok(pg.early.neverSell.includes('Coal') && pg.early.neverSell.includes('Concrete'), 'power-grid early neverSell protects Coal and Concrete');
+      assert.ok(globalThis.idleCore.floorDesigns.powerX2, 'powerX2 floor design is registered');
+      assert.strictEqual(pg.core.directors.endgame.on, true, 'power-grid endgame director is on');
+      assert.strictEqual(pg.core.directors.buildout.on, false, 'power-grid buildout director is off');
+      assert.strictEqual(pg.core.directors.retail.on, false, 'power-grid retail director is off');
     } finally { fresh(); delete globalThis.localStorage; }
   });
 

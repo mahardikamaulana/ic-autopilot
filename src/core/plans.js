@@ -409,7 +409,136 @@ export const TRUCK_CHAIN = {
   },
 };
 
-export const PLAN_LIST = [XERAPHIRE, TRUCK_CHAIN];
+const POWER_GRID_ITEMS = [
+  'Wood', 'Planks', 'Wooden Frame', 'Iron Ore', 'Coal', 'Iron Sheet', 'Iron Frame',
+  'Limestone', 'Concrete', 'Copper Ore', 'Copper Wire', 'Battery',
+];
+
+export const POWER_GRID = {
+  id: 'power-grid', label: 'Power Grid',
+  desc: 'Ground up (0) to self-sufficient 24/7 power production (3:2 Coal Mines at x3 to Power Plants at x2), scaling to Heartland capacity and selling surplus power contracts.',
+  early: {
+    ...XERAPHIRE.early,
+    defaults: {
+      ...XERAPHIRE.early.defaults,
+      coalMines: 2,
+      labs: 0,
+      powerPlants: 1,
+      neverSell: [...XERAPHIRE.early.defaults.neverSell],
+    },
+    unlocks: XERAPHIRE.early.unlocks
+      .filter((u) => !['Paper Mill', 'Factory', 'Manufacturing Lab'].includes(u.b))
+      .map((u) => ({ ...u }))
+      .concat([{ b: 'Power Plant', phase: 5 }])
+      .sort((a, z) => Number(a.b === 'Dispatch Office') - Number(z.b === 'Dispatch Office')),
+    phases: XERAPHIRE.early.phases.map((p) => ({ ...p })),
+    done: { type: 'all', of: [
+      { type: 'ref', of: 'requiredUnlocks' },
+      { type: 'owned', of: ['Sawmill', 'Workshop', 'Mine', 'Quarry', 'Kiln', 'Smelter', 'Power Plant'] },
+      { type: 'running', of: [['Power Plant', 'Burn Coal']] },
+    ] },
+    assign: [
+      ...XERAPHIRE.early.assign.map((a) => ({ ...a })),
+      { b: 'Power Plant', task: 'Burn Coal' },
+    ],
+    targets: [
+      ...XERAPHIRE.early.targets.filter((t) => t.b !== 'Manufacturing Lab').map((t) => ({ ...t })),
+      { b: 'Power Plant', recipe: 'Burn Coal', have: 'owned', target: { cfg: 'powerPlants' } },
+    ],
+    rules: XERAPHIRE.early.rules.map((r) => ({ ...r })),
+    homeMade: [...XERAPHIRE.early.homeMade],
+    neverSell: [...XERAPHIRE.early.neverSell, 'Coal', 'Concrete'],
+    neverBuy: [...XERAPHIRE.early.neverBuy],
+    sell: {
+      autoShip: { ...XERAPHIRE.early.sell.autoShip },
+      always: [...XERAPHIRE.early.sell.always],
+      smallLoads: { items: [...XERAPHIRE.early.sell.smallLoads.items], until: [...XERAPHIRE.early.sell.smallLoads.until] },
+      reserve: { ...XERAPHIRE.early.sell.reserve },
+    },
+    booster: { ...XERAPHIRE.early.booster },
+    groupNames: { ...XERAPHIRE.early.groupNames, 'Burn Coal': 'Power Plant' },
+    checklist: [
+      ...XERAPHIRE.early.checklist.map((c) => ({ ...c })),
+      { label: 'Power Plants', have: ['running', 'Power Plant', 'Burn Coal'], target: 'Burn Coal' },
+    ],
+  },
+  core: {
+    ...XERAPHIRE.core,
+    defaults: {
+      ...XERAPHIRE.core.defaults,
+      land: false,
+      powerSellAuto: true,
+      powerOfferRate: 850,
+      powerOfferDuration: 172800,
+      powerOfferGraceTicks: 120,
+      powerMinChunkMw: 25,
+      powerReserveMw: 5,
+      powerCoalBufferMin: 30,
+    },
+    unlocks: ['Battery Bank', 'Substation'],
+    unlockGates: {},
+    engineItems: [...POWER_GRID_ITEMS],
+    start: [
+      { id: 'S1', type: 'earlyDone', covers: ['S2', 'S3'], keep: { S3: ['Power Plant', 'Burn Coal'] },
+        doneWhy: 'Autopilot: Plan done', okWhy: 'S2-S3 hold', noWhy: 'Autopilot has not finished the Early-Game Plan, and S2-S3 do not all hold' },
+      { id: 'S2', type: 'unlocked', of: ['Mine', 'Quarry', 'Sawmill', 'Smelter', 'Workshop', 'Kiln', 'Power Plant'] },
+      { id: 'S3', type: 'owned', of: ['Power Plant'] },
+    ],
+    stages: [
+      { id: 'A', name: 'start', when: { type: 'startOk', ignore: [], strict: [], gate: 'S1' } },
+      { id: 'D', name: 'Power Grid active', when: { type: 'owned', of: ['Power Plant'] } },
+    ],
+    end: [
+      { id: 'E1', name: 'power plant built', type: 'owned', of: ['Power Plant'], min: 1, okWhy: 'Power Plant built' },
+    ],
+    landRule: { ...XERAPHIRE.core.landRule, later: [] },
+    land: { stages: [], cdBlock: null, buildoutBlock: null },
+    reserve: { stages: ['D', 'END'], items: ['Wooden Frame', 'Planks', 'Coal', 'Concrete'] },
+    directors: {
+      ...XERAPHIRE.core.directors,
+      buildout: { ...XERAPHIRE.core.directors.buildout, on: false },
+      retail: { ...XERAPHIRE.core.directors.retail, on: false },
+      expand: { ...XERAPHIRE.core.directors.expand, on: false },
+      lab: { ...XERAPHIRE.core.directors.lab, on: false },
+      ladder: { ...XERAPHIRE.core.directors.ladder, on: false },
+      cadence: {
+        order: 80,
+        defaults: { ...XERAPHIRE.core.directors.cadence.defaults },
+        tables: {
+          never: [...POWER_GRID_ITEMS],
+          targets: [['Coal', 400], ['Concrete', 100], ['Wooden Frame', 40], ['Iron Frame', 20]],
+        },
+      },
+      endgame: {
+        order: 90, on: true,
+        tables: {
+          minesPerSmelter: 0, smelters: 0, chain: [],
+          powerGrid: {
+            plantBuilding: 'Power Plant',
+            plantRecipe: 'Burn Coal',
+            plantFloor: { key: 'powerX2', label: 'Power x2 floor', rate: 2 },
+            fuelBuilding: 'Mine',
+            fuelRecipe: 'Mine Coal',
+            fuelFloor: { key: 'mineX3', label: 'x3 merge floor', rate: 3 },
+            support: [
+              { b: 'Lumber Camp', r: 'Fell Wood', min: 1, floor: { key: 'mineX3', label: 'x3 merge floor', rate: 3 } },
+              { b: 'Sawmill', r: 'Saw Planks', min: 1, floor: { key: 'sawX2', label: 'Saw x2 floor', rate: 2 } },
+              { b: 'Workshop', r: 'Assemble Wooden Frame', min: 1, floor: { key: 'workshopV1', label: 'Frame Timber x5 floor', rate: 5 } },
+              { b: 'Mine', r: 'Mine Iron Ore', min: 1, floor: { key: 'mineX3', label: 'x3 merge floor', rate: 3 } },
+              { b: 'Quarry', r: 'Quarry Limestone', min: 1, floor: { key: 'mineX3', label: 'x3 merge floor', rate: 3 } },
+              { b: 'Smelter', r: 'Roll Iron Sheet', min: 1, floor: { key: 'smeltX3', label: 'Smelt x3 floor', rate: 3 } },
+              { b: 'Kiln', r: 'Mix Concrete', min: 1, floor: { key: 'kilnX3', label: 'Kiln x3 floor', rate: 3 } },
+            ],
+            reclaimRecipes: ['Grow Cotton', 'Mine Gold Ore', 'Assemble Iron Frame', 'Make Bench', 'Make Chair', 'Make Table', 'Make Bookshelf'],
+            offer: { rate: 850, duration: 172800, graceTicks: 120, minChunkMw: 25, reserveMw: 5, coalBufferMin: 30 },
+          },
+        },
+      },
+    },
+  },
+};
+
+export const PLAN_LIST = [XERAPHIRE, TRUCK_CHAIN, POWER_GRID];
 
 export function createPlans(W) {
   const savedPlan = () => { try { return JSON.parse(W.localStorage?.getItem('earlyGame.v2') || '{}').cfg?.plan; } catch { return undefined; } };

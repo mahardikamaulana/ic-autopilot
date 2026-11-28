@@ -59,6 +59,7 @@ A plan is data, in `src/core/plans.js`: what to unlock, build, assign and sell, 
 
 - **Xeraphire Plan** (`xeraphire`, default): Early game (Phases 1-5), then the core game (Stages A-D) up to the endgame gate.
 - **Truck Chain** (`truck-chain`): Ground up (0) to maximum self-sufficient Truck production — skips unnecessary early unlocks (Paper Mill), drives the furniture cash/CD engine through Chemical Plant and Refinery, then scales the full 31-recipe floor-upgraded Truck production chain bottom-up to Heartland's full capacity (reclaiming surplus furniture/cotton slots at the 360-acre cap).
+- **Power Grid** (`power-grid`): Ground up (0) to self-sufficient 24/7 power production and contract selling — unlocks the minimal path to Kiln & Power Plant (`930 CD` total), upgrades `Burn Coal` to `Power x2` (50 MW/plant) and `Mine Coal` to `x3` (3:2 Mine-to-Plant ratio, 8.33 MW/acre), scales to Heartland capacity, and posts `PostGridOffer` contracts from surplus generation once Coal stock buffer is safe.
 
 A preset change applies fully after a reload.
 
