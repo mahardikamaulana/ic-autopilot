@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         IC Autopilot
 // @namespace    idlecorp-toolkit
-// @version      3.0.5
+// @version      3.0.6
 // @author       XPARAD0X
 // @description  Early-game Autopilot, CD Farm (Construction Data by building and demolishing buildings; Auto picks the cheapest source itself), Lab runner (keeps the Manufacturing Labs researching), Auto ship (an "Auto ship" button on every distributor bid), Auto utilities (an "Auto" switch that keeps the power and water subscriptions at what the groups need), Core plan, Keep online (keeps the socket alive while the tab is hidden), Module watch (alerts when a listed module matches a saved filter; never buys) and Auto modules (arranges the modules over the group sockets for the most value) for IdleCorp, each with a panel, menu or switch in the game UI. Everything runs live by default.
 // @homepageURL  https://github.com/mahardikamaulana/ic-autopilot
@@ -571,9 +571,15 @@
   // src/core/modules.js
   var modId = (m) => m != null && typeof m === "object" ? m.id : m;
   var usedCells = (g) => Object.entries(g?.modules ?? {}).filter(([, m]) => modId(m) != null);
+  function fleetCells(st) {
+    const f = st?.fleet_modules;
+    if (f == null)
+      return [];
+    const list = Array.isArray(f) ? f.map((m, i) => [String(i), m]) : Object.entries(f);
+    return list.map(([slot, m]) => [String(slot), modId(m)]).filter(([, id]) => id != null && Number(id) >= 0 && Number(id) < 4294967295);
+  }
   function freeModules(st) {
-    const f = st.fleet_modules;
-    const used = new Set((f == null ? [] : Array.isArray(f) ? f : Object.values(f)).map(modId).filter((x) => x != null).map(String));
+    const used = new Set(fleetCells(st).map(([, id]) => String(id)));
     for (const g of Object.values(st.groups ?? {}))
       for (const [, m] of usedCells(g))
         used.add(String(modId(m)));
@@ -608,6 +614,40 @@
       n += (c.amount ?? 0) - Math.max(0, Math.min(Math.max(c.drawn ?? 0, 0), c.amount ?? 0) - Math.max(c.delivered ?? 0, 0));
     }
     return n;
+  }
+  var COURIER_MAX_LEVEL = 8;
+  var FUEL_ITEM = 60;
+  var FLEET_SLOTS = 2;
+  var FLEET_REFINER_CAP = 50;
+  function courierTurnaroundTicks(st, projectCut = 0) {
+    const lv = Math.max(0, Number(st?.courier_levels?.turnaround) || 0);
+    return Math.max(4, 20 - lv * 2) - projectCut;
+  }
+  function courierUpgradeFuelCost(level) {
+    let c = 150;
+    for (let i = 0;i < Math.max(0, level); i++)
+      c = Math.floor(c * 3 / 2);
+    return c;
+  }
+  function fleetFuelCut(st) {
+    const defs = st?.module_defs ?? {};
+    let sum = 0;
+    for (const [, id] of fleetCells(st)) {
+      const d = defs[id] ?? defs[String(id)];
+      if (d && d.kind === 62)
+        sum += Math.max(0, -(d.inputs_bonus ?? 0));
+    }
+    return Math.min(FLEET_REFINER_CAP, sum);
+  }
+  function fleetSpeed(st) {
+    const defs = st?.module_defs ?? {};
+    let s = Math.min(Math.max(0, Number(st?.fleet_speed) || 0), 4) * 25;
+    for (const [, id] of fleetCells(st)) {
+      const d = defs[id] ?? defs[String(id)];
+      if (d && d.kind === 61)
+        s += Math.max(0, 15 - (d.ticks_bonus ?? 0));
+    }
+    return s;
   }
   function createPowerHelpers({ walk, nowTick, W }) {
     const courierCU = (st = walk().st) => Math.min(50000, 1e4 + Math.max(0, Number(st?.courier_levels?.capacity) || 0) * 5000);
@@ -718,7 +758,17 @@
       const need = load + sold + lineOut + waiting + charge - gen - discharge - imported - lineIn;
       return { util, region, have, load, base, free, sold, gen, discharge, charge, mode, imported, ending: importedNow - imported, lineIn, lineOut, waiting, unequipped, starved, need };
     }
-    return { courierCU, powerPriceMult, powerEvent, bought, powerMeasure };
+    return {
+      courierCU,
+      courierTurnaroundTicks,
+      courierUpgradeFuelCost,
+      fleetFuelCut,
+      fleetSpeed,
+      powerPriceMult,
+      powerEvent,
+      bought,
+      powerMeasure
+    };
   }
 
   // src/core/config.js
@@ -801,6 +851,14 @@
       } catch (e) {
         console.error(e);
       }
+      try {
+        if (W.autoCourier?.running) {
+          W.autoCourier.stop();
+          live.push("Auto courier");
+        }
+      } catch (e) {
+        console.error(e);
+      }
       ledgerApi.add("--", "info", "stop all (" + why + "): " + (live.join(" + ") || "nothing was running"));
       toast(live.length ? "Stopped " + live.join(" + ") + " (" + why + ")" : "Nothing was running");
       return live;
@@ -815,7 +873,7 @@
       addEventListener("keydown", onKey, true);
     const rep = (_k, v) => v === Infinity ? "Infinity" : v;
     const rev = (_k, v) => v === "Infinity" ? Infinity : v;
-    const MODS = ["earlyGame", "cdFarm", "labRunner", "autoUtil", "corePlan", "moduleWatch", "autoModules"];
+    const MODS = ["earlyGame", "cdFarm", "labRunner", "autoUtil", "corePlan", "moduleWatch", "autoModules", "autoCourier"];
     function exportConfig() {
       const out = { app: "idlecorp-toolkit", format: 1, exportedAt: new Date().toISOString() };
       for (const m of MODS)
@@ -3677,7 +3735,15 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       stopAll: config.stopAll,
       reserves,
       floorDesigns,
+      COURIER_MAX_LEVEL,
+      FUEL_ITEM,
+      FLEET_SLOTS,
+      FLEET_REFINER_CAP,
       courierCU: power.courierCU,
+      courierTurnaroundTicks: power.courierTurnaroundTicks,
+      courierUpgradeFuelCost: power.courierUpgradeFuelCost,
+      fleetFuelCut: power.fleetFuelCut,
+      fleetSpeed: power.fleetSpeed,
       powerPriceMult: power.powerPriceMult,
       powerEvent: power.powerEvent,
       bought: power.bought,
@@ -3687,7 +3753,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       exportFile: config.exportFile,
       importFile: config.importFile,
       missingFields: config.missingFields,
-      modules: { modId, usedCells, freeModules },
+      modules: { modId, usedCells, fleetCells, freeModules },
       plans,
       REGION_NAMES,
       regionName,
@@ -8775,15 +8841,24 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     const KEY = "autoModules.v1", TAG = "AM";
     if (W.autoModules?._unload)
       W.autoModules._unload();
-    const { modId, usedCells, freeModules } = core.modules;
+    const { modId, usedCells, fleetCells, freeModules } = core.modules;
     const h = core.h;
     const CELLS = ["0,-1", "1,-1", "-1,0", "1,0", "-1,1", "0,1"];
+    const FLEET_CELLS = ["0", "1"];
+    const FLEET_KINDS = new Set([61, 62]);
     const CELL_NAME = { "0,-1": "upper left", "1,-1": "upper right", "-1,0": "left", "1,0": "right", "-1,1": "lower left", "0,1": "lower right" };
+    const COORDS = [[0, 0], [1, 0], [-2, 1], [1, 2]];
+    const hopsOf = (a = 0, b = 0) => {
+      const p = COORDS[a] ?? [0, 0], q = COORDS[b] ?? [0, 0];
+      const dq = p[0] - q[0], dr = p[1] - q[1];
+      return 1 + (Math.abs(dq) + Math.abs(dr) + Math.abs(dq + dr)) / 2;
+    };
     const KNOWN = new Set(Object.values(mw.kinds));
     const TIE = 0.0001;
     const POWER_CPH = 1000 * 6, WATER_CPH = 400 * 6;
     const MD_PER_QUIRK_H = 7200 / 240;
     const COST = [1000, 1e4, 1e5];
+    const FUEL_ITEM = core.FUEL_ITEM ?? 60;
     const qf = (q) => 0.95 + 0.19 * q / (q + 10);
     const succ = (tier, focus, bonus) => Math.min(95, Math.floor(([90, 70, 50][tier] - 5 * focus) * (100 + bonus) / 100));
     const layoutKey = (b, mods) => b + JSON.stringify(mods);
@@ -8792,12 +8867,12 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     const drawsPct = (g) => usedCells(g).length ? drawsMemo.get(layoutKey(g.building, curMods(g))) ?? 100 : 100;
     const MAX_FAILS = 3;
     const cfg = { cycleMs: 5000, confirmMs: 1e4, backoffMs: 5000, margin: 0.02, replanMs: 60000 };
-    const conf = { on: true };
+    const conf = { on: true, fleet: true };
     const usd = (c) => (c < 0 ? "−$" : "$") + Math.abs(c / 100).toLocaleString("en-US", { maximumFractionDigits: 2 });
     const same = (a, b) => a != null && b != null && String(a) === String(b);
     const movable = (d) => KNOWN.has(d.kind);
     const pctOf = (d, k) => (d?.quirks ?? []).filter((q) => q?.kind === k).reduce((a, q) => a + (k === "Insightful" ? q.pct ?? 0 : 1), 0);
-    function plan(st, catalog, engine, { margin = cfg.margin } = {}) {
+    function plan(st, catalog, engine, { margin = cfg.margin, fleet = conf.fleet } = {}) {
       const items = new Map((catalog.items ?? []).map((i) => [i.id, i.base_value ?? 0]));
       const recipes = new Map((catalog.recipes ?? []).map((r) => [r.id, r]));
       const bName = new Map((catalog.buildings ?? []).map((b) => [b.id, b.name]));
@@ -8825,7 +8900,41 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         const f = p.context ?? 0, s0 = succ(p.tier, f, bonus0), s1 = succ(p.tier, f, bonus1);
         return s1 > 0 ? a + 7200 / projTicks(p.product) * COST[p.tier] * (1 - s0 / s1) : a;
       }, 0);
+      const fuelBase = items.get(FUEL_ITEM) ?? 0;
+      const baseFleetSpd = Math.min(Math.max(0, Number(st.fleet_speed) || 0), 4) * 25;
+      const truckShips = (st.shipments ?? []).filter((s) => (s.trucks ?? 0) > 0).map((s) => {
+        const hops = hopsOf(s.from_region ?? s.region ?? 0, s.corp_region ?? 0);
+        const transit = Math.max(1, s.transit || s.remaining || Math.floor(240 * hops * 100 / (100 + baseFleetSpd)));
+        const tripsH = s.trucks * 7200 / (2 * transit);
+        const cargoVal = s.money > 0 ? s.money : (s.amount ?? 0) * (items.get(s.item) ?? 0);
+        return { hops, tripsH, trucks: s.trucks, cargoVal };
+      });
+      const fleetValue = (layout) => {
+        let cut = 0, spdBonus = 0;
+        for (const id of Object.values(layout)) {
+          const d = def(id);
+          if (!d || !FLEET_KINDS.has(d.kind))
+            return { u: -Infinity, m: 0, v: -Infinity };
+          if (d.kind === 62)
+            cut += Math.max(0, -(d.inputs_bonus ?? 0));
+          if (d.kind === 61)
+            spdBonus += Math.max(0, 15 - (d.ticks_bonus ?? 0));
+        }
+        cut = Math.min(50, cut);
+        let u = 0;
+        for (const s of truckShips) {
+          if (cut > 0)
+            u += s.tripsH * (Math.floor(5 * s.hops) - Math.floor(5 * s.hops * (100 - cut) / 100)) * fuelBase;
+          if (spdBonus > 0) {
+            const perTruckVal = s.cargoVal > 0 ? s.cargoVal / Math.max(1, s.trucks) * 0.02 : 100;
+            u += s.tripsH * ((100 + baseFleetSpd + spdBonus) / (100 + baseFleetSpd) - 1) * perTruckVal;
+          }
+        }
+        return { u, m: 0, v: u };
+      };
       const value = (g, layout) => {
+        if (g.fleet)
+          return fleetValue(layout);
         let u = 0, m = 0;
         if (g.lab)
           m = mdSaved(g.bonus, g.bonus + sumQ(layout, "Insightful"));
@@ -8854,7 +8963,19 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         x.base = value(x, fixed);
         groups.push(x);
       }
-      const drawsOut = new Map(groups.filter((g) => !g.lab && usedCells(st.groups[g.id]).length).map((g) => {
+      const dispatchId = (catalog.buildings ?? []).find((b) => b.name === "Dispatch Office")?.id;
+      const hasDispatch = fleetCells(st).length > 0 || dispatchId != null && (Object.values(st.groups ?? {}).some((g) => g.building === dispatchId && g.count > 0) || Object.values(st.building_pool ?? {}).some((p) => (p?.[dispatchId] ?? 0) > 0));
+      if (fleet && hasDispatch) {
+        const fixed = {}, cur = {};
+        for (const [slot, id] of fleetCells(st)) {
+          const d = def(id);
+          (d && movable(d) && FLEET_KINDS.has(d.kind) ? cur : fixed)[slot] = id;
+        }
+        const fg = { id: "fleet", fleet: true, name: "Fleet", fixed, cur, open: FLEET_CELLS.filter((c) => !(c in fixed)) };
+        fg.base = value(fg, fixed);
+        groups.push(fg);
+      }
+      const drawsOut = new Map(groups.filter((g) => !g.lab && !g.fleet && usedCells(st.groups[g.id]).length).map((g) => {
         const mods = curMods(st.groups[g.id]);
         return [layoutKey(g.building, mods), report(g.building, mods).draws_pct];
       }));
@@ -8869,6 +8990,30 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         const key = g.id + ":" + [...ids].sort((a, b) => a - b).join(",");
         if (bestMemo.has(key))
           return bestMemo.get(key);
+        if (g.fleet) {
+          if (ids.length > g.open.length || ids.some((m) => !FLEET_KINDS.has(def(m)?.kind))) {
+            const r = { v: -Infinity, cells: {} };
+            bestMemo.set(key, r);
+            return r;
+          }
+          const cells = {}, keep = new Set;
+          for (const [slot, m] of Object.entries(g.cur))
+            if (ids.includes(m)) {
+              cells[slot] = m;
+              keep.add(m);
+            }
+          let idx = 0;
+          for (const m of ids)
+            if (!keep.has(m)) {
+              while (idx < g.open.length && g.open[idx] in cells)
+                idx++;
+              if (idx < g.open.length)
+                cells[g.open[idx++]] = m;
+            }
+          const r = { v: val(g, { ...g.fixed, ...cells }), cells };
+          bestMemo.set(key, r);
+          return r;
+        }
         let top = null;
         const curCells = Object.fromEntries(Object.entries(g.cur).filter(([, m]) => ids.includes(m)));
         if (Object.keys(curCells).length === ids.length)
@@ -8976,7 +9121,8 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
             if (!(cell in g.fixed))
               to.set(m, { group: g.id, cell });
       }
-      const gname = (id) => "group " + id + " (" + (groups.find((g) => g.id === id)?.name ?? bName.get(st.groups[id]?.building) ?? "?") + ")";
+      const gname = (id) => id === "fleet" ? "Fleet" : "group " + id + " (" + (groups.find((g) => g.id === id)?.name ?? bName.get(st.groups[id]?.building) ?? "?") + ")";
+      const locName = (loc) => loc.group === "fleet" ? "Fleet slot " + (Number(loc.cell) + 1) : gname(loc.group) + " " + CELL_NAME[loc.cell];
       const gain = (id) => {
         const r = rows.find((x) => x.group === id);
         if (!r)
@@ -8993,19 +9139,21 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
           if (!a && !b)
             continue;
           const name = mw.name(def(m));
-          const text = name + ": " + (a ? gname(a.group) + " " + CELL_NAME[a.cell] : "free") + " → " + (b ? gname(b.group) + " " + CELL_NAME[b.cell] : "free");
+          const text = name + ": " + (a ? locName(a) : "free") + " → " + (b ? locName(b) : "free");
           const why = b ? gname(b.group) + " " + gain(b.group) : "it costs " + gname(a.group) + " " + usd(-best(groups.find((g) => g.id === a.group), [m]).v) + "/h";
           moves.push({ module: m, from: a, to: b, text, why });
         }
       const steps = [
-        ...moves.filter((x) => x.from).map((x) => ({ msg: { type: "RemoveModule", group: x.from.group, cell: x.from.cell }, module: x.module, text: "remove " + x.text })),
-        ...moves.filter((x) => x.to).map((x) => ({ msg: { type: "InstallModule", group: x.to.group, cell: x.to.cell, module: x.module }, module: x.module, text: "install " + x.text }))
+        ...moves.filter((x) => x.from).map((x) => x.from.group === "fleet" ? { msg: { type: "RemoveFleetModule", slot: Number(x.from.cell) }, module: x.module, text: "remove " + x.text } : { msg: { type: "RemoveModule", group: x.from.group, cell: x.from.cell }, module: x.module, text: "remove " + x.text }),
+        ...moves.filter((x) => x.to).map((x) => x.to.group === "fleet" ? { msg: { type: "InstallFleetModule", slot: Number(x.to.cell), module: x.module }, module: x.module, text: "install " + x.text } : { msg: { type: "InstallModule", group: x.to.group, cell: x.to.cell, module: x.module }, module: x.module, text: "install " + x.text })
       ];
       return { target, moves, steps, cur, best: adopt ? top : cur, top, curM, topM, rows, adopt, drawsPct: drawsOut };
     }
-    const cellOf = (st, s) => modId(st.groups?.[s.msg.group]?.modules?.[s.msg.cell]);
-    const done = (st, s) => s.msg.type === "RemoveModule" ? !same(cellOf(st, s), s.module) : same(cellOf(st, s), s.module);
-    const valid = (st, s) => s.msg.type === "RemoveModule" ? same(cellOf(st, s), s.module) : cellOf(st, s) == null && freeModules(st).some((d) => same(d.id, s.module));
+    const isFleetStep = (s) => s.msg.type === "RemoveFleetModule" || s.msg.type === "InstallFleetModule";
+    const isRemoveStep = (s) => s.msg.type === "RemoveModule" || s.msg.type === "RemoveFleetModule";
+    const cellOf = (st, s) => isFleetStep(s) ? fleetCells(st).find(([slot]) => Number(slot) === Number(s.msg.slot))?.[1] ?? null : modId(st.groups?.[s.msg.group]?.modules?.[s.msg.cell]);
+    const done = (st, s) => isRemoveStep(s) ? !same(cellOf(st, s), s.module) : same(cellOf(st, s), s.module);
+    const valid = (st, s) => isRemoveStep(s) ? same(cellOf(st, s), s.module) : cellOf(st, s) == null && freeModules(st).some((d) => same(d.id, s.module));
     let unloaded = false, busy = false, loopTimer = null, job = null, fails = 0, retryAt = 0, lastSig = "", lastAt = 0;
     const info = { note: "Starting", cur: null, best: null, moves: [] };
     const log = [];
@@ -9021,8 +9169,14 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         return null;
       return { ws, st, catalog, engine, wsOpen: ws?.readyState === 1, mutTick: st.ssi?.last_user_mutation_tick ?? 0 };
     }
-    const midMove = () => !!job && job.steps.some((s) => s.msg.type === "InstallModule" && job.removed.has(s.module));
-    const sigOf = (st) => JSON.stringify([Object.entries(st.groups ?? {}).map(([id, g]) => [id, g.count, g.recipe, g.paused, g.modules]), Object.keys(st.module_defs ?? {}), st.fleet_modules]);
+    const midMove = () => !!job && job.steps.some((s) => (s.msg.type === "InstallModule" || s.msg.type === "InstallFleetModule") && job.removed.has(s.module));
+    const sigOf = (st) => JSON.stringify([
+      Object.entries(st.groups ?? {}).map(([id, g]) => [id, g.count, g.recipe, g.paused, g.modules]),
+      Object.keys(st.module_defs ?? {}),
+      st.fleet_modules,
+      st.fleet_speed,
+      (st.shipments ?? []).filter((s) => (s.trucks ?? 0) > 0).map((s) => [s.from_region ?? s.region ?? 0, s.corp_region ?? 0, s.trucks, s.transit])
+    ]);
     async function step(now = Date.now()) {
       if (busy || unloaded)
         return;
@@ -9142,8 +9296,20 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       render();
       return on;
     }
+    function setFleet(on) {
+      on = !!on;
+      if (conf.fleet === on)
+        return on;
+      conf.fleet = on;
+      save();
+      lastSig = "";
+      note("info", "Include fleet " + (on ? "on" : "off"));
+      ensureLoop();
+      render();
+      return on;
+    }
     const status = () => (conf.on ? "on" : "off") + ": " + (info.cur != null ? usd(info.cur) + "/h from modules, best " + usd(info.best) + "/h" : "") + (info.moves.length ? "; " + info.moves.length + " move(s) pending" : "") + (info.note ? "; " + info.note : "");
-    const CSS = ".am-box{margin:0 0 12px;padding:10px 12px;border:1px solid var(--border,rgba(255,255,255,.12));border-radius:8px;background:var(--surface-2,rgba(255,255,255,.03));font-size:12px;line-height:1.45}" + ".am-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.am-val{color:var(--ink-2,#b6b6ba);font-variant-numeric:tabular-nums}" + ".am-sw{display:inline-flex;align-items:center;gap:6px;cursor:pointer;user-select:none;font-weight:600}.am-sw input{position:absolute;opacity:0;width:0;height:0}" + ".am-track{width:26px;height:14px;border-radius:7px;background:var(--surface-3,#27272a);border:1px solid var(--border,rgba(255,255,255,.18));position:relative;transition:background .15s}" + '.am-track::after{content:"";position:absolute;top:1px;left:1px;width:10px;height:10px;border-radius:50%;background:var(--ink-2,#b6b6ba);transition:transform .15s}' + ".am-sw input:checked+.am-track{background:var(--status-good,#22b573);border-color:transparent}.am-sw input:checked+.am-track::after{transform:translateX(12px);background:#fff}" + ".am-sw input:focus-visible+.am-track{outline:2px solid var(--accent,#5b8def);outline-offset:2px}" + ".am-list{margin:6px 0 0;padding-left:18px}.am-muted{color:var(--muted,#808086)}" + "@media (prefers-reduced-motion:reduce){.am-track,.am-track::after{transition:none}}";
+    const CSS = ".am-box{margin:0 0 12px;padding:10px 12px;border:1px solid var(--border,rgba(255,255,255,.12));border-radius:8px;background:var(--surface-2,rgba(255,255,255,.03));font-size:12px;line-height:1.45}" + ".am-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.am-val{color:var(--ink-2,#b6b6ba);font-variant-numeric:tabular-nums}" + ".am-sw{display:inline-flex;align-items:center;gap:6px;cursor:pointer;user-select:none;font-weight:600}.am-sw input{position:absolute;opacity:0;width:0;height:0}" + ".am-opt{display:inline-flex;align-items:center;gap:5px;cursor:pointer;user-select:none;color:var(--ink-2,#b6b6ba)}" + ".am-track{width:26px;height:14px;border-radius:7px;background:var(--surface-3,#27272a);border:1px solid var(--border,rgba(255,255,255,.18));position:relative;transition:background .15s}" + '.am-track::after{content:"";position:absolute;top:1px;left:1px;width:10px;height:10px;border-radius:50%;background:var(--ink-2,#b6b6ba);transition:transform .15s}' + ".am-sw input:checked+.am-track{background:var(--status-good,#22b573);border-color:transparent}.am-sw input:checked+.am-track::after{transform:translateX(12px);background:#fff}" + ".am-sw input:focus-visible+.am-track{outline:2px solid var(--accent,#5b8def);outline-offset:2px}" + ".am-list{margin:6px 0 0;padding-left:18px}.am-muted{color:var(--muted,#808086)}" + "@media (prefers-reduced-motion:reduce){.am-track,.am-track::after{transition:none}}";
     let styleEl = null, domOff = null, box = null, mounted = false, uiSig = "";
     function modulesPanel() {
       for (const hd of document.querySelectorAll("section.panel > .panel-head"))
@@ -9162,16 +9328,18 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       const head = panel.querySelector(":scope > .panel-head");
       if (!box) {
         const input = h("input", { type: "checkbox", role: "switch", "aria-label": "Auto modules", onchange: (e) => set(e.target.checked) });
-        box = h("div", { class: "am-box", "data-am": "box" }, h("div", { class: "am-head" }, h("label", { class: "am-sw", title: "Arrange the modules over the group sockets for the most value per hour" }, input, h("span", { class: "am-track" }), h("span", {}, "Auto modules")), h("span", { class: "am-val", "data-am": "val" })), h("div", { class: "am-muted", "data-am": "note", "aria-live": "polite" }), h("ul", { class: "am-list", "data-am": "moves" }), h("ul", { class: "am-list am-muted", "data-am": "log" }));
+        const fleetIn = h("input", { type: "checkbox", "aria-label": "Include fleet", "data-am": "fleet", onchange: (e) => setFleet(e.target.checked) });
+        box = h("div", { class: "am-box", "data-am": "box" }, h("div", { class: "am-head" }, h("label", { class: "am-sw", title: "Arrange the modules over the group sockets for the most value per hour" }, input, h("span", { class: "am-track" }), h("span", {}, "Auto modules")), h("label", { class: "am-opt", title: "Include the 2 Fleet sockets on Logistics (Overclock and Refiner modules)" }, fleetIn, h("span", {}, "Include fleet")), h("span", { class: "am-val", "data-am": "val" })), h("div", { class: "am-muted", "data-am": "note", "aria-live": "polite" }), h("ul", { class: "am-list", "data-am": "moves" }), h("ul", { class: "am-list am-muted", "data-am": "log" }));
         uiSig = "";
       }
       if (box.previousElementSibling !== head)
         head.after(box);
-      const sig = JSON.stringify([conf.on, info, log]);
+      const sig = JSON.stringify([conf.on, conf.fleet, info, log]);
       if (sig === uiSig)
         return;
       uiSig = sig;
-      box.querySelector("input").checked = conf.on;
+      box.querySelector('input[role="switch"]').checked = conf.on;
+      box.querySelector('[data-am="fleet"]').checked = conf.fleet;
       box.querySelector('[data-am="val"]').textContent = info.cur != null ? "Modules add " + usd(info.cur) + "/h now · best " + usd(info.best) + "/h" + (info.bestM ? " (MD " + info.curM.toFixed(0) + " → " + info.bestM.toFixed(0) + "/h, tie-break only)" : "") : "";
       const nt = box.querySelector('[data-am="note"]');
       nt.textContent = info.note || "";
@@ -9194,9 +9362,12 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       const o = core.settings(KEY).load();
       if (typeof o?.on === "boolean")
         conf.on = o.on;
+      if (typeof o?.fleet === "boolean")
+        conf.fleet = o.fleet;
     }
     W.autoModules = {
       set,
+      setFleet,
       stop: () => set(false),
       status,
       cfg,
@@ -9209,12 +9380,19 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         const r = read(true);
         return r?.engine?.moduleReport ? plan(r.st, r.catalog, r.engine) : null;
       },
-      exportCfg: () => ({ on: conf.on }),
+      exportCfg: () => ({ on: conf.on, fleet: conf.fleet }),
       importCfg(o) {
-        if (typeof o?.on !== "boolean")
-          return { applied: [], skipped: ["on"] };
-        set(o.on);
-        return { applied: ["on"], skipped: [] };
+        const applied = [], skipped = [];
+        if (typeof o?.on === "boolean") {
+          set(o.on);
+          applied.push("on");
+        } else
+          skipped.push("on");
+        if (typeof o?.fleet === "boolean") {
+          setFleet(o.fleet);
+          applied.push("fleet");
+        }
+        return { applied, skipped };
       },
       _plan: plan,
       _step: step,
@@ -9242,6 +9420,404 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         mountUi();
       })();
     return W.autoModules;
+  }
+
+  // src/features/auto-courier.js
+  function createAutoCourier(core) {
+    const W = typeof window !== "undefined" ? window : globalThis;
+    if (!core)
+      throw new Error("the shared core did not load");
+    const HAS_DOM = typeof document !== "undefined" && !!document.body;
+    const KEY = "autoCourier.v1", TAG = "AC";
+    if (W.autoCourier?._unload)
+      W.autoCourier._unload();
+    const h = core.h;
+    const MAX_LV = core.COURIER_MAX_LEVEL ?? 8;
+    const FUEL_ITEM = core.FUEL_ITEM ?? 60;
+    const MAX_FAILS = 3;
+    const cfg = { cycleMs: 1e4, confirmMs: 1e4, backoffMs: 5000 };
+    const conf = { on: false, maxPaybackHours: 24, reserveFuel: 50 };
+    const usd = (c) => (c < 0 ? "−$" : "$") + Math.abs(c / 100).toLocaleString("en-US", { maximumFractionDigits: 2 });
+    const fmtPayback = (hrs) => !Number.isFinite(hrs) ? "—" : hrs < 1 ? Math.round(hrs * 60) + " min" : hrs.toFixed(1) + " h";
+    let catRef = null, itemMap = null;
+    function itemOf(catalog, id) {
+      if (catalog !== catRef) {
+        catRef = catalog;
+        itemMap = new Map((catalog?.items ?? []).map((i) => [i.id, i]));
+      }
+      return itemMap.get(id);
+    }
+    function minUnitCost(catalog, id) {
+      if (W.autoSell?._unitCost)
+        return W.autoSell._unitCost(catalog, id);
+      const base = (i) => itemOf(catalog, i)?.base_value ?? 0;
+      let best = null;
+      for (const rc of catalog?.recipes ?? []) {
+        const out = (rc.outputs ?? []).find((o) => o.item === id);
+        if (!out || !(out.amount > 0))
+          continue;
+        const inCost = (rc.inputs ?? []).reduce((s, x) => s + x.amount * base(x.item), 0);
+        const outVal = (rc.outputs ?? []).reduce((s, o) => s + o.amount * base(o.item), 0);
+        const c = outVal > 0 ? inCost * base(id) / outVal : inCost / out.amount;
+        if (best == null || c < best)
+          best = c;
+      }
+      return best ?? 0;
+    }
+    function hasDispatch(st, catalog) {
+      const id = (catalog?.buildings ?? []).find((b) => b.name === "Dispatch Office")?.id ?? 36;
+      return Object.values(st?.groups ?? {}).some((g) => g.building === id && g.count > 0) || Object.values(st?.building_pool ?? {}).some((p) => (p?.[id] ?? 0) > 0);
+    }
+    function plan(st, catalog, opts = {}) {
+      if (!st || !catalog)
+        return { action: null, note: "Waiting for the game", tracks: [], haveFuel: 0, reserveFuel: 0 };
+      if (!hasDispatch(st, catalog))
+        return { action: null, note: "Build a Dispatch Office to unlock courier upgrades", tracks: [], haveFuel: 0, reserveFuel: 0 };
+      const reserves = opts.reserves !== undefined ? opts.reserves : core.reserves?.merged?.() ?? null;
+      const reservesBusy = opts.reservesBusy !== undefined ? opts.reservesBusy : !!core.reserves?.anyBusy?.();
+      const maxPayback = Number.isFinite(opts.maxPaybackHours) ? opts.maxPaybackHours : conf.maxPaybackHours;
+      const reserveCfg = Number.isFinite(opts.reserveFuel) ? opts.reserveFuel : conf.reserveFuel;
+      const reservedFuel = Number(reserves?.items?.[FUEL_ITEM]) || 0;
+      const needKeep = Math.max(0, Math.max(reserveCfg, reservedFuel));
+      const haveFuel = Number(st.stock?.["0"]?.[FUEL_ITEM] ?? st.stock?.[0]?.[FUEL_ITEM] ?? 0);
+      const fuelBase = itemOf(catalog, FUEL_ITEM)?.base_value ?? 2200;
+      const cu0 = core.courierCU(st);
+      const cu1 = Math.min(50000, cu0 + 5000);
+      const t0 = core.courierTurnaroundTicks(st, opts.projectCut ?? 0);
+      const t1 = Math.max(4, t0 - 2);
+      const rph0 = 7200 / Math.max(1, t0);
+      const rph1 = 7200 / Math.max(1, t1);
+      const sellJobs = opts.sellJobs ?? (W.autoSell?.jobs?.() ?? []);
+      const withdrawJobs = opts.withdrawJobs ?? (W.autoWithdraw?.jobs?.() ?? []);
+      const costOf = opts.unitCost ?? ((id) => minUnitCost(catalog, id));
+      let totalProfitRun = 0, totalCapDeltaRun = 0, activeProfitJobs = 0;
+      for (const j of sellJobs) {
+        if (!j || j.item == null || !(j.unit > 0))
+          continue;
+        const it = itemOf(catalog, j.item);
+        const w = Math.max(1, it?.cargo_weight || 1);
+        const load0 = Math.floor(cu0 / w), load1 = Math.floor(cu1 / w);
+        const unitProfit = Math.max(0, j.unit - costOf(j.item));
+        if (!(unitProfit > 0) || load0 < 1)
+          continue;
+        const reg = j.region ?? 0;
+        const stock = Number(st.stock?.[reg]?.[j.item] ?? st.stock?.[String(reg)]?.[j.item] ?? 0);
+        const keep = Math.max(Number(j.keep) || 0, reg === 0 ? Number(reserves?.items?.[j.item]) || 0 : 0);
+        const spare = Math.max(0, stock - keep);
+        const loadCapped = spare >= load0;
+        const maxShip = j.left == null ? Infinity : Number(j.left);
+        const profitRun = Math.min(load0, maxShip) * unitProfit;
+        const capDeltaRun = loadCapped ? Math.max(0, Math.min(load1, maxShip) - Math.min(load0, maxShip)) * unitProfit : 0;
+        totalProfitRun += profitRun;
+        totalCapDeltaRun += capDeltaRun;
+        activeProfitJobs++;
+      }
+      const avgProfitRun = activeProfitJobs > 0 ? totalProfitRun / activeProfitJobs : 0;
+      const avgCapDeltaRun = activeProfitJobs > 0 ? totalCapDeltaRun / activeProfitJobs : 0;
+      const tracks = ["capacity", "turnaround"].map((track) => {
+        const level = Math.max(0, Number(st.courier_levels?.[track]) || 0);
+        const maxed = level >= MAX_LV || (track === "capacity" ? cu0 >= 50000 : t0 <= 4);
+        const fuelCost = maxed ? 0 : core.courierUpgradeFuelCost(level);
+        const costCents = fuelCost * fuelBase;
+        const gainCph = maxed ? 0 : track === "capacity" ? rph0 * avgCapDeltaRun : (rph1 - rph0) * avgProfitRun;
+        const paybackHours = maxed ? Infinity : gainCph > 0 ? costCents / gainCph : Infinity;
+        return { track, level, maxed, fuelCost, costCents, gainCph, paybackHours };
+      });
+      if (tracks.every((t) => t.maxed)) {
+        return { action: null, note: "Courier Capacity and Turnaround are maxed", tracks, haveFuel, reserveFuel: needKeep };
+      }
+      if (!activeProfitJobs) {
+        const wNote = withdrawJobs.length ? " (Auto withdraw jobs have no direct $/run)" : "";
+        return { action: null, note: "No active Auto ship jobs to score payback" + wNote, tracks, haveFuel, reserveFuel: needKeep };
+      }
+      const eligible = tracks.filter((t) => !t.maxed && Number.isFinite(t.paybackHours) && t.paybackHours <= maxPayback).sort((a, b) => a.paybackHours - b.paybackHours || a.fuelCost - b.fuelCost || (a.track === "capacity" ? -1 : 1));
+      if (!eligible.length) {
+        const minPb = Math.min(...tracks.filter((t) => !t.maxed).map((t) => t.paybackHours));
+        const msg = Number.isFinite(minPb) ? "Best payback " + fmtPayback(minPb) + " exceeds " + maxPayback + " h cap" : "No profitable courier upgrade right now";
+        return { action: null, note: msg, tracks, haveFuel, reserveFuel: needKeep };
+      }
+      const best = eligible[0];
+      if (reservesBusy) {
+        return { action: null, note: "Waiting: another module holds a reserve lock", tracks, haveFuel, reserveFuel: needKeep };
+      }
+      if (haveFuel < best.fuelCost + needKeep) {
+        return {
+          action: null,
+          note: "Needs " + best.fuelCost + " Fuel (+ " + needKeep + " reserve) in Heartland; have " + haveFuel,
+          tracks,
+          haveFuel,
+          reserveFuel: needKeep
+        };
+      }
+      return {
+        action: {
+          track: best.track,
+          level: best.level,
+          fuelCost: best.fuelCost,
+          gainCph: best.gainCph,
+          paybackHours: best.paybackHours,
+          msg: { type: "UpgradeCourier", track: best.track }
+        },
+        note: "Next: " + best.track + " lv " + best.level + " → " + (best.level + 1) + " (" + best.fuelCost + " Fuel, payback " + fmtPayback(best.paybackHours) + ")",
+        tracks,
+        haveFuel,
+        reserveFuel: needKeep
+      };
+    }
+    let unloaded = false, busy = false, loopTimer = null, fails = 0, retryAt = 0;
+    const info = { note: "Off", tracks: [], haveFuel: 0, reserveFuel: conf.reserveFuel, next: null };
+    const log = [];
+    const note = (kind, text) => {
+      core.ledger.add(TAG, kind, text);
+      log.push(new Date().toLocaleTimeString() + " " + text);
+      if (log.length > 12)
+        log.shift();
+    };
+    function read(fresh = false) {
+      const { ws, st, catalog } = core.walk(fresh);
+      if (!st || !catalog)
+        return null;
+      return { ws, st, catalog, wsOpen: ws?.readyState === 1, mutTick: st.ssi?.last_user_mutation_tick ?? 0 };
+    }
+    async function step(now = Date.now()) {
+      if (busy || unloaded)
+        return;
+      busy = true;
+      try {
+        const r = read(true);
+        if (!r) {
+          info.note = "Waiting for the game";
+          return;
+        }
+        const p = plan(r.st, r.catalog);
+        info.tracks = p.tracks;
+        info.haveFuel = p.haveFuel;
+        info.reserveFuel = p.reserveFuel;
+        info.next = p.action;
+        if (!conf.on) {
+          info.note = p.note;
+          return;
+        }
+        if (!p.action) {
+          info.note = p.note;
+          return;
+        }
+        if (now < retryAt) {
+          info.note = "Retrying in " + Math.ceil((retryAt - now) / 1000) + " s";
+          return;
+        }
+        if (!r.wsOpen) {
+          info.note = "Waiting for the game connection";
+          return;
+        }
+        const a = p.action;
+        const d0 = core.markSend(r.mutTick);
+        r.ws.send(JSON.stringify(a.msg));
+        let ok = null;
+        try {
+          ok = await core.waitConfirm({
+            read,
+            d0,
+            timeoutMs: cfg.confirmMs,
+            pred: (x) => (Number(x.st?.courier_levels?.[a.track]) || 0) > a.level,
+            closed: () => {
+              throw new Error("socket closed");
+            }
+          });
+        } catch {
+          ok = null;
+        }
+        if (ok) {
+          fails = 0;
+          retryAt = 0;
+          const msg = "upgraded courier " + a.track + " to lv " + (a.level + 1) + " (" + a.fuelCost + " Fuel, +" + usd(a.gainCph) + "/h, payback " + fmtPayback(a.paybackHours) + ")";
+          note("action", msg);
+          info.note = msg;
+        } else if (core.link().state === "open") {
+          fails++;
+          retryAt = now + Math.min(60000, cfg.backoffMs * 2 ** fails);
+          note("fail", "not confirmed: upgrade " + a.track + " (" + fails + "/" + MAX_FAILS + ")");
+          if (fails >= MAX_FAILS) {
+            fails = 0;
+            retryAt = now + 600000;
+            note("fail", "the server did not apply " + MAX_FAILS + " upgrades in a row; trying again in 10 min");
+          }
+          info.note = "Upgrade not confirmed (" + fails + "/" + MAX_FAILS + ")";
+        }
+      } catch (e) {
+        console.error("[autoCourier]", e);
+      } finally {
+        busy = false;
+        render();
+        ensureLoop();
+      }
+    }
+    function ensureLoop() {
+      const want = conf.on && !unloaded;
+      if (want && !loopTimer)
+        loopTimer = core.every(cfg.cycleMs, step);
+      else if (!want && loopTimer) {
+        loopTimer();
+        loopTimer = null;
+      }
+    }
+    function save() {
+      core.settings(KEY).save(conf);
+    }
+    function set(on) {
+      on = !!on;
+      if (conf.on === on)
+        return on;
+      conf.on = on;
+      save();
+      fails = 0;
+      retryAt = 0;
+      note("info", "Auto courier " + (on ? "on" : "off"));
+      ensureLoop();
+      if (on)
+        step();
+      else
+        render();
+      return on;
+    }
+    function setMaxPayback(hrs) {
+      const v = Math.max(1, Math.min(720, Number(hrs) || 24));
+      conf.maxPaybackHours = v;
+      save();
+      render();
+      return v;
+    }
+    const status = () => (conf.on ? "on" : "off") + ": " + (info.note || "ready");
+    const CSS = ".ac-box{margin:0 0 12px;padding:10px 12px;border:1px solid var(--border,rgba(255,255,255,.12));border-radius:8px;background:var(--surface-2,rgba(255,255,255,.03));font-size:12px;line-height:1.45}" + ".ac-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.ac-val{color:var(--ink-2,#b6b6ba);font-variant-numeric:tabular-nums}" + ".ac-sw{display:inline-flex;align-items:center;gap:6px;cursor:pointer;user-select:none;font-weight:600}.ac-sw input{position:absolute;opacity:0;width:0;height:0}" + ".ac-track{width:26px;height:14px;border-radius:7px;background:var(--surface-3,#27272a);border:1px solid var(--border,rgba(255,255,255,.18));position:relative;transition:background .15s}" + '.ac-track::after{content:"";position:absolute;top:1px;left:1px;width:10px;height:10px;border-radius:50%;background:var(--ink-2,#b6b6ba);transition:transform .15s}' + ".ac-sw input:checked+.ac-track{background:var(--status-good,#22b573);border-color:transparent}.ac-sw input:checked+.ac-track::after{transform:translateX(12px);background:#fff}" + ".ac-sw input:focus-visible+.ac-track{outline:2px solid var(--accent,#5b8def);outline-offset:2px}" + ".ac-cap{display:inline-flex;align-items:center;gap:4px;color:var(--ink-2,#b6b6ba)}" + ".ac-cap input{width:48px;padding:2px 5px;border-radius:4px;border:1px solid var(--border,rgba(255,255,255,.18));background:var(--surface-1,#18181b);color:inherit;font:inherit;font-variant-numeric:tabular-nums}" + ".ac-list{margin:6px 0 0;padding-left:18px}.ac-muted{color:var(--muted,#808086)}" + "@media (prefers-reduced-motion:reduce){.ac-track,.ac-track::after{transition:none}}";
+    let styleEl = null, domOff = null, box = null, mounted = false, uiSig = "";
+    function dispatchPanel() {
+      for (const hd of document.querySelectorAll("section.panel > .panel-head")) {
+        const title = hd.querySelector(":scope > h2")?.textContent.trim();
+        if (title === "Upgrades" && hd.parentElement.querySelector(".upgrade-list") || title === "Dispatch Office")
+          return hd.parentElement;
+      }
+      return null;
+    }
+    function inject() {
+      if (!HAS_DOM || unloaded || !mounted)
+        return;
+      const panel = dispatchPanel();
+      if (!panel) {
+        box?.remove();
+        return;
+      }
+      const head = panel.querySelector(":scope > .panel-head");
+      if (!box) {
+        const input = h("input", { type: "checkbox", role: "switch", "aria-label": "Auto courier", onchange: (e) => set(e.target.checked) });
+        const maxIn = h("input", { type: "number", min: 1, max: 720, step: 1, "aria-label": "Max payback hours", "data-ac": "maxpb", onchange: (e) => setMaxPayback(e.target.value) });
+        box = h("div", { class: "ac-box", "data-ac": "box" }, h("div", { class: "ac-head" }, h("label", { class: "ac-sw", title: "Automatically upgrade Courier capacity and turnaround when payback beats the threshold" }, input, h("span", { class: "ac-track" }), h("span", {}, "Auto courier")), h("label", { class: "ac-cap", title: "Maximum payback time (hours) before buying a Fuel courier upgrade" }, h("span", {}, "Max payback"), maxIn, h("span", {}, "h")), h("span", { class: "ac-val", "data-ac": "val" })), h("div", { class: "ac-muted", "data-ac": "note", "aria-live": "polite" }), h("ul", { class: "ac-list", "data-ac": "tracks" }), h("ul", { class: "ac-list am-muted ac-muted", "data-ac": "log" }));
+        uiSig = "";
+      }
+      if (box.previousElementSibling !== head)
+        head.after(box);
+      const r = read(true);
+      if (r && !conf.on) {
+        const p = plan(r.st, r.catalog);
+        info.tracks = p.tracks;
+        info.haveFuel = p.haveFuel;
+        info.reserveFuel = p.reserveFuel;
+        info.next = p.action;
+        info.note = p.note;
+      }
+      const sig = JSON.stringify([conf, info, log]);
+      if (sig === uiSig)
+        return;
+      uiSig = sig;
+      box.querySelector('input[role="switch"]').checked = conf.on;
+      const pb = box.querySelector('[data-ac="maxpb"]');
+      if (document.activeElement !== pb)
+        pb.value = String(conf.maxPaybackHours);
+      box.querySelector('[data-ac="val"]').textContent = "Fuel " + info.haveFuel.toLocaleString() + " (keep " + info.reserveFuel + ")";
+      const nt = box.querySelector('[data-ac="note"]');
+      nt.textContent = info.note || "";
+      nt.hidden = !info.note;
+      box.querySelector('[data-ac="tracks"]').replaceChildren(...info.tracks.map((t) => h("li", {}, t.track + " lv " + t.level + "/" + MAX_LV + (t.maxed ? " (maxed)" : " · next " + t.fuelCost + " Fuel · +" + usd(t.gainCph) + "/h · payback " + fmtPayback(t.paybackHours)))));
+      box.querySelector('[data-ac="log"]').replaceChildren(...log.slice(-6).map((l) => h("li", {}, l)));
+    }
+    const render = () => {
+      if (mounted && !unloaded)
+        inject();
+    };
+    function mountUi() {
+      mounted = true;
+      styleEl = h("style", { id: "ac-style" }, CSS);
+      document.head.append(styleEl);
+      domOff = core.ui.onDom(inject);
+      inject();
+    }
+    {
+      const o = core.settings(KEY).load();
+      if (typeof o?.on === "boolean")
+        conf.on = o.on;
+      if (Number.isFinite(o?.maxPaybackHours))
+        conf.maxPaybackHours = Math.max(1, Math.min(720, o.maxPaybackHours));
+      if (Number.isFinite(o?.reserveFuel))
+        conf.reserveFuel = Math.max(0, o.reserveFuel);
+    }
+    W.autoCourier = {
+      set,
+      stop: () => set(false),
+      setMaxPayback,
+      status,
+      cfg,
+      conf,
+      get running() {
+        return conf.on;
+      },
+      plan: (opts) => {
+        const r = read(true);
+        return r ? plan(r.st, r.catalog, opts) : null;
+      },
+      exportCfg: () => ({ on: conf.on, maxPaybackHours: conf.maxPaybackHours, reserveFuel: conf.reserveFuel }),
+      importCfg(o) {
+        const applied = [], skipped = [];
+        if (typeof o?.on === "boolean") {
+          set(o.on);
+          applied.push("on");
+        } else
+          skipped.push("on");
+        if (Number.isFinite(o?.maxPaybackHours)) {
+          setMaxPayback(o.maxPaybackHours);
+          applied.push("maxPaybackHours");
+        }
+        if (Number.isFinite(o?.reserveFuel)) {
+          conf.reserveFuel = Math.max(0, o.reserveFuel);
+          save();
+          applied.push("reserveFuel");
+        }
+        return { applied, skipped };
+      },
+      _plan: plan,
+      _step: step,
+      _info: info,
+      _unload() {
+        unloaded = true;
+        loopTimer?.();
+        loopTimer = null;
+        domOff?.();
+        styleEl?.remove();
+        box?.remove();
+        mounted = false;
+      }
+    };
+    ensureLoop();
+    if (HAS_DOM)
+      (async () => {
+        while (!document.querySelector(".primary-navigation")) {
+          if (unloaded)
+            return;
+          await core.sleep(500);
+        }
+        if (unloaded)
+          return;
+        mountUi();
+      })();
+    return W.autoCourier;
   }
 
   // src/core-plan/names.js
@@ -18144,6 +18720,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
   boot("keep-online", () => createKeepOnline(core));
   var mw = boot("module watch", () => createModuleWatch(core));
   boot("Auto modules", () => createAutoModules(core, mw));
+  boot("Auto courier", () => createAutoCourier(core));
   var cp = boot("Core plan", () => createCorePlan(core));
   for (const [name, reg] of Object.entries(DIRECTOR_BOOT)) {
     boot(name, () => cp && reg(cp, core));

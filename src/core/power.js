@@ -1,4 +1,6 @@
 // ---- saved floor designs and power/courier helpers shared across modules ----
+import { fleetCells } from './modules.js';
+
 export const floorDesigns = Object.freeze({
   workshopV1: '0,0:114:0 0,1:114:0 0,2:114:0 0,3:114:0 0,4:114:0 10,1:123:0 10,2:116:2 10,4:123:0 11,0:123:0 11,1:126:0 11,4:123:0 12,0:123:0 12,1:123:0 12,4:123:0 13,0:123:0 13,1:126:0 13,2:123:1 13,3:123:2 13,4:123:0 14,0:123:0 14,1:123:1 14,2:123:0 14,4:123:0 15,0:116:0 15,2:116:0 15,4:123:0 16,4:123:0 17,4:123:0 2,0:123:0 2,1:123:0 2,2:123:0 2,3:123:0 2,4:123:0 3,0:123:0 3,1:123:1 3,2:127:0 3,3:123:3 3,4:123:0 4,0:116:0 4,2:123:0 4,3:116:0 5,2:123:0 6,2:123:0 7,0:123:0 7,1:123:0 7,2:123:3 7,3:123:0 8,0:123:1 8,1:128:0 8,2:123:1 8,3:127:1 8,4:123:0 9,1:123:0 9,3:123:1 9,4:127:0',
   rivetX3: '0,0:123:0 0,1:123:1 0,2:123:1 0,3:123:1 0,4:123:0 1,0:123:0 1,4:123:0 10,1:123:0 10,2:123:0 10,4:123:0 11,1:123:0 11,2:123:0 11,4:123:0 12,1:123:0 12,2:116:0 12,4:123:0 13,1:123:0 13,4:123:0 14,1:123:0 14,4:123:0 15,0:116:0 15,2:123:0 15,3:116:0 16,2:123:0 17,2:123:0 2,0:126:0 2,1:123:1 2,2:126:1 2,3:123:0 2,4:123:0 3,0:123:0 3,2:123:0 3,3:114:0 3,4:123:0 4,0:114:0 4,2:114:0 4,4:123:0 5,3:123:0 5,4:123:0 6,0:123:0 6,2:123:0 6,3:127:0 6,4:123:3 7,0:123:1 7,1:123:1 7,2:127:0 7,3:123:3 8,2:123:0 9,1:123:0 9,2:126:0 9,3:123:1 9,4:123:0',
@@ -23,6 +25,42 @@ export function bought(util, region, st, contracts, endBy = 0) {
     n += (c.amount ?? 0) - Math.max(0, Math.min(Math.max(c.drawn ?? 0, 0), c.amount ?? 0) - Math.max(c.delivered ?? 0, 0));
   }
   return n;
+}
+
+export const COURIER_MAX_LEVEL = 8;
+export const FUEL_ITEM = 60;
+export const FLEET_SLOTS = 2;
+export const FLEET_REFINER_CAP = 50;
+
+export function courierTurnaroundTicks(st, projectCut = 0) {
+  const lv = Math.max(0, Number(st?.courier_levels?.turnaround) || 0);
+  return Math.max(4, 20 - lv * 2) - projectCut;
+}
+
+export function courierUpgradeFuelCost(level) {
+  let c = 150;
+  for (let i = 0; i < Math.max(0, level); i++) c = Math.floor(c * 3 / 2);
+  return c;
+}
+
+export function fleetFuelCut(st) {
+  const defs = st?.module_defs ?? {};
+  let sum = 0;
+  for (const [, id] of fleetCells(st)) {
+    const d = defs[id] ?? defs[String(id)];
+    if (d && d.kind === 62) sum += Math.max(0, -(d.inputs_bonus ?? 0));
+  }
+  return Math.min(FLEET_REFINER_CAP, sum);
+}
+
+export function fleetSpeed(st) {
+  const defs = st?.module_defs ?? {};
+  let s = Math.min(Math.max(0, Number(st?.fleet_speed) || 0), 4) * 25;
+  for (const [, id] of fleetCells(st)) {
+    const d = defs[id] ?? defs[String(id)];
+    if (d && d.kind === 61) s += Math.max(0, 15 - (d.ticks_bonus ?? 0));
+  }
+  return s;
 }
 
 export function createPowerHelpers({ walk, nowTick, W }) {
@@ -113,5 +151,8 @@ export function createPowerHelpers({ walk, nowTick, W }) {
     return { util, region, have, load, base, free, sold, gen, discharge, charge, mode, imported, ending: importedNow - imported, lineIn, lineOut, waiting, unequipped, starved, need };
   }
 
-  return { courierCU, powerPriceMult, powerEvent, bought, powerMeasure };
+  return {
+    courierCU, courierTurnaroundTicks, courierUpgradeFuelCost, fleetFuelCut, fleetSpeed,
+    powerPriceMult, powerEvent, bought, powerMeasure,
+  };
 }

@@ -5,8 +5,8 @@ import { createSocket } from './socket.js';
 import { createLedger } from './ledger.js';
 import { createAlerts } from './alerts.js';
 import { createReserves } from './reserves.js';
-import { modId, usedCells, freeModules } from './modules.js';
-import { createPowerHelpers, floorDesigns } from './power.js';
+import { modId, usedCells, fleetCells, freeModules } from './modules.js';
+import { createPowerHelpers, floorDesigns, COURIER_MAX_LEVEL, FUEL_ITEM, FLEET_SLOTS, FLEET_REFINER_CAP } from './power.js';
 import { createConfig } from './config.js';
 import { createPlans } from './plans.js';
 import { createUiShell } from './ui-shell.js';
@@ -80,7 +80,15 @@ export function createCore() {
     stopAll: config.stopAll,
     reserves,
     floorDesigns,
+    COURIER_MAX_LEVEL,
+    FUEL_ITEM,
+    FLEET_SLOTS,
+    FLEET_REFINER_CAP,
     courierCU: power.courierCU,
+    courierTurnaroundTicks: power.courierTurnaroundTicks,
+    courierUpgradeFuelCost: power.courierUpgradeFuelCost,
+    fleetFuelCut: power.fleetFuelCut,
+    fleetSpeed: power.fleetSpeed,
     powerPriceMult: power.powerPriceMult,
     powerEvent: power.powerEvent,
     bought: power.bought,
@@ -90,7 +98,7 @@ export function createCore() {
     exportFile: config.exportFile,
     importFile: config.importFile,
     missingFields: config.missingFields,
-    modules: { modId, usedCells, freeModules },
+    modules: { modId, usedCells, fleetCells, freeModules },
     plans,
     REGION_NAMES,
     regionName,

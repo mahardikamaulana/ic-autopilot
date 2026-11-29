@@ -17,26 +17,44 @@ const F = require('./cp-fixtures');
   const RF = (id, x = {}) => ({ id, kind: 62, name: 'Refiner Module Mk' + (id + 1), ticks_bonus: 0, inputs_bonus: 0, neighbor_pct: 0, quirks: [], ...x });
   const grp = (rc, count, modules = {}) => ({ building: rc.building, recipe: rc.id, count, modules, paused: false, work: [], region: 0 });
   // A corp with these groups and module defs; the engine is loaded with the same defs, so moduleReport reads them.
-  function corp(groups, defs) {
-    const st = { ...structuredClone(fx.snap), groups, module_defs: Object.fromEntries(defs.map((d) => [d.id, d])), fleet_modules: [] };
+  function corp(groups, defs, extra = {}, planOpts = {}) {
+    const st = { ...structuredClone(fx.snap), groups, module_defs: Object.fromEntries(defs.map((d) => [d.id, d])), fleet_modules: [], shipments: [], ...extra };
     const e = new eng.Engine(st.ssi.corp_id);
     e.load(st);
-    return { st, e, p: am._plan(st, cat, e) };
+    return { st, e, p: am._plan(st, cat, e, planOpts) };
   }
   // Play the steps on a copy: each must be legal when sent (a remove finds its module, an install a free module and an empty
   // socket), and the end state must be the target.
   function play(st, p) {
     const s = structuredClone(st);
     for (const x of p.steps) {
-      const g = s.groups[x.msg.group];
-      if (x.msg.type === 'RemoveModule') { assert.strictEqual(g.modules[x.msg.cell], x.module, 'remove finds its module: ' + x.text); delete g.modules[x.msg.cell]; }
-      else {
-        assert.ok(g.modules[x.msg.cell] == null, 'install into an empty socket: ' + x.text);
-        assert.ok(globalThis.idleCore.modules.freeModules(s).some((d) => d.id === x.module), 'install a free module: ' + x.text);
-        g.modules[x.msg.cell] = x.module;
+      if (x.msg.type === 'RemoveFleetModule') {
+        s.fleet_modules ??= [];
+        assert.strictEqual(s.fleet_modules[x.msg.slot], x.module, 'remove fleet finds its module: ' + x.text);
+        s.fleet_modules[x.msg.slot] = 4294967295;
+      } else if (x.msg.type === 'InstallFleetModule') {
+        s.fleet_modules ??= [];
+        const cur = s.fleet_modules[x.msg.slot];
+        assert.ok(cur == null || cur === 4294967295, 'install fleet into an empty slot: ' + x.text);
+        assert.ok(globalThis.idleCore.modules.freeModules(s).some((d) => d.id === x.module), 'install a free fleet module: ' + x.text);
+        while (s.fleet_modules.length < x.msg.slot) s.fleet_modules.push(4294967295);
+        s.fleet_modules[x.msg.slot] = x.module;
+      } else {
+        const g = s.groups[x.msg.group];
+        if (x.msg.type === 'RemoveModule') { assert.strictEqual(g.modules[x.msg.cell], x.module, 'remove finds its module: ' + x.text); delete g.modules[x.msg.cell]; }
+        else {
+          assert.ok(g.modules[x.msg.cell] == null, 'install into an empty socket: ' + x.text);
+          assert.ok(globalThis.idleCore.modules.freeModules(s).some((d) => d.id === x.module), 'install a free module: ' + x.text);
+          g.modules[x.msg.cell] = x.module;
+        }
       }
     }
-    for (const [id, cells] of Object.entries(p.target)) assert.deepStrictEqual(s.groups[id].modules, cells, 'group ' + id + ' ends on its target');
+    for (const [id, cells] of Object.entries(p.target)) {
+      if (id === 'fleet') {
+        const got = Object.fromEntries(globalThis.idleCore.modules.fleetCells(s));
+        assert.deepStrictEqual(got, cells, 'fleet ends on its target');
+      } else assert.deepStrictEqual(s.groups[id].modules, cells, 'group ' + id + ' ends on its target');
+    }
     return s;
   }
   const rep = (e, b, cells) => JSON.parse(e.moduleReport(b, JSON.stringify(cells)));
@@ -131,6 +149,48 @@ const F = require('./cp-fixtures');
     assert.ok(types.lastIndexOf('RemoveModule') < types.indexOf('InstallModule'), 'every remove comes before the installs');
     play(st, p);
     assert.ok(Object.values(p.target[1]).includes(12), 'the strongest Overclock lands on the group without inputs');
+  });
+
+  const dispatchGrp = { building: cat.buildings.find((b) => b.name === 'Dispatch Office').id, count: 1, recipe: null, modules: {}, paused: false, work: [], region: 0 };
+  const truckShip = (trucks = 10, from = 0, to = 3) => [{ id: 1, item: 1, amount: 1000, money: 10000000, trucks, transit: 960, remaining: 960, region: from, from_region: from, corp_region: to, returning: false }];
+
+  await F.t('Fleet sockets: active truck shipments attract Refiner over production, capped at 50%, and respect fleet: false', () => {
+    // 2 Refiners with -50% fuel cut each (inputs_bonus: -40 -> 10 - 40 = -30? note fleet uses -inputs_bonus, so -50 gives 50% fuel cut)
+    const r0 = RF(20, { inputs_bonus: -50 }), r1 = RF(21, { inputs_bonus: -50 });
+    const ef = { id: 22, kind: 131, name: 'Efficiency Module Mk23', ticks_bonus: 0, inputs_bonus: 0, neighbor_pct: 0, quirks: [] };
+    const { st, p } = corp(
+      { 1: grp(FELL, 5), 2: grp(SAW, 5), 3: dispatchGrp },
+      [r0, r1, ef],
+      { shipments: truckShip(10, 0, 3) },
+    );
+    play(st, p);
+    const fleetIds = Object.values(p.target.fleet);
+    assert.strictEqual(fleetIds.length, 1, 'second Refiner adds 0 beyond the 50% cap, so only one goes to Fleet: ' + JSON.stringify(p.target));
+    assert.ok(fleetIds[0] === 20 || fleetIds[0] === 21);
+    assert.ok(!fleetIds.includes(22), 'Efficiency is never placed in a Fleet socket');
+    assert.ok(p.steps.some((s) => s.msg.type === 'InstallFleetModule'), 'emits InstallFleetModule');
+
+    // fleet: false leaves existing fleet modules untouched
+    const pOff = corp(
+      { 1: grp(FELL, 5), 3: dispatchGrp },
+      [r0, ef],
+      { fleet_modules: [4294967295, 20], shipments: truckShip(10, 0, 3) },
+      { fleet: false },
+    ).p;
+    assert.strictEqual(pOff.target.fleet, undefined, 'no fleet target when fleet: false');
+    assert.ok(!pOff.steps.some((s) => s.msg.module === 20), 'existing fleet module is left alone when fleet: false');
+  });
+
+  await F.t('Fleet sockets: real WASM engine accepts InstallFleetModule and RemoveFleetModule with Dispatch Office', () => {
+    const r0 = RF(20, { inputs_bonus: -50 });
+    const { st, p } = corp({ 1: grp(FELL, 5), 3: dispatchGrp }, [r0], { shipments: truckShip(10, 0, 3) });
+    const e = new eng.Engine(st.ssi.corp_id);
+    e.load(st);
+    e.tick(p.steps.map((s) => s.msg));
+    const after = e.snapshot();
+    assert.deepStrictEqual(globalThis.idleCore.modules.fleetCells(after), [['0', 20]], 'WASM installed Refiner in Fleet slot 0');
+    e.tick([{ type: 'RemoveFleetModule', slot: 0 }]);
+    assert.deepStrictEqual(globalThis.idleCore.modules.fleetCells(e.snapshot()), [], 'WASM removed module (4294967295 empty sentinel ignored)');
   });
 
   globalThis.autoModules?._unload(); globalThis.moduleWatch?._unload();

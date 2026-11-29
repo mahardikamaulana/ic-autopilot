@@ -7,15 +7,24 @@ export function createAutoModules(core, mwArg) {
   const HAS_DOM = typeof document !== 'undefined' && !!document.body;
   const KEY = 'autoModules.v1', TAG = 'AM';
   if (W.autoModules?._unload) W.autoModules._unload();
-  const { modId, usedCells, freeModules } = core.modules;
+  const { modId, usedCells, fleetCells, freeModules } = core.modules;
   const h = core.h;
   const CELLS = ['0,-1', '1,-1', '-1,0', '1,0', '-1,1', '0,1'];
+  const FLEET_CELLS = ['0', '1'];
+  const FLEET_KINDS = new Set([61, 62]);
   const CELL_NAME = { '0,-1': 'upper left', '1,-1': 'upper right', '-1,0': 'left', '1,0': 'right', '-1,1': 'lower left', '0,1': 'lower right' };
+  const COORDS = [[0, 0], [1, 0], [-2, 1], [1, 2]];
+  const hopsOf = (a = 0, b = 0) => {
+    const p = COORDS[a] ?? [0, 0], q = COORDS[b] ?? [0, 0];
+    const dq = p[0] - q[0], dr = p[1] - q[1];
+    return 1 + (Math.abs(dq) + Math.abs(dr) + Math.abs(dq + dr)) / 2;
+  };
   const KNOWN = new Set(Object.values(mw.kinds));
   const TIE = 1e-4;
   const POWER_CPH = 1000 * 6, WATER_CPH = 400 * 6;
   const MD_PER_QUIRK_H = 7200 / 240;
   const COST = [1000, 10000, 100000];
+  const FUEL_ITEM = core.FUEL_ITEM ?? 60;
   const qf = (q) => 0.95 + 0.19 * q / (q + 10);
   const succ = (tier, focus, bonus) => Math.min(95, Math.floor(([90, 70, 50][tier] - 5 * focus) * (100 + bonus) / 100));
   const layoutKey = (b, mods) => b + JSON.stringify(mods);
@@ -24,13 +33,13 @@ export function createAutoModules(core, mwArg) {
   const drawsPct = (g) => (usedCells(g).length ? drawsMemo.get(layoutKey(g.building, curMods(g))) ?? 100 : 100);
   const MAX_FAILS = 3;
   const cfg = { cycleMs: 5000, confirmMs: 10000, backoffMs: 5000, margin: 0.02, replanMs: 60000 };
-  const conf = { on: true };
+  const conf = { on: true, fleet: true };
   const usd = (c) => (c < 0 ? '−$' : '$') + Math.abs(c / 100).toLocaleString('en-US', { maximumFractionDigits: 2 });
   const same = (a, b) => a != null && b != null && String(a) === String(b);
   const movable = (d) => KNOWN.has(d.kind);
   const pctOf = (d, k) => (d?.quirks ?? []).filter((q) => q?.kind === k).reduce((a, q) => a + (k === 'Insightful' ? q.pct ?? 0 : 1), 0);
 
-  function plan(st, catalog, engine, { margin = cfg.margin } = {}) {
+  function plan(st, catalog, engine, { margin = cfg.margin, fleet = conf.fleet } = {}) {
     const items = new Map((catalog.items ?? []).map((i) => [i.id, i.base_value ?? 0]));
     const recipes = new Map((catalog.recipes ?? []).map((r) => [r.id, r]));
     const bName = new Map((catalog.buildings ?? []).map((b) => [b.id, b.name]));
@@ -57,7 +66,36 @@ export function createAutoModules(core, mwArg) {
       const f = p.context ?? 0, s0 = succ(p.tier, f, bonus0), s1 = succ(p.tier, f, bonus1);
       return s1 > 0 ? a + 7200 / projTicks(p.product) * COST[p.tier] * (1 - s0 / s1) : a;
     }, 0);
+    const fuelBase = items.get(FUEL_ITEM) ?? 0;
+    const baseFleetSpd = Math.min(Math.max(0, Number(st.fleet_speed) || 0), 4) * 25;
+    const truckShips = (st.shipments ?? []).filter((s) => (s.trucks ?? 0) > 0).map((s) => {
+      const hops = hopsOf(s.from_region ?? s.region ?? 0, s.corp_region ?? 0);
+      const transit = Math.max(1, s.transit || s.remaining || Math.floor(240 * hops * 100 / (100 + baseFleetSpd)));
+      const tripsH = s.trucks * 7200 / (2 * transit);
+      const cargoVal = s.money > 0 ? s.money : (s.amount ?? 0) * (items.get(s.item) ?? 0);
+      return { hops, tripsH, trucks: s.trucks, cargoVal };
+    });
+    const fleetValue = (layout) => {
+      let cut = 0, spdBonus = 0;
+      for (const id of Object.values(layout)) {
+        const d = def(id);
+        if (!d || !FLEET_KINDS.has(d.kind)) return { u: -Infinity, m: 0, v: -Infinity };
+        if (d.kind === 62) cut += Math.max(0, -(d.inputs_bonus ?? 0));
+        if (d.kind === 61) spdBonus += Math.max(0, 15 - (d.ticks_bonus ?? 0));
+      }
+      cut = Math.min(50, cut);
+      let u = 0;
+      for (const s of truckShips) {
+        if (cut > 0) u += s.tripsH * (Math.floor(5 * s.hops) - Math.floor(5 * s.hops * (100 - cut) / 100)) * fuelBase;
+        if (spdBonus > 0) {
+          const perTruckVal = s.cargoVal > 0 ? (s.cargoVal / Math.max(1, s.trucks)) * 0.02 : 100;
+          u += s.tripsH * ((100 + baseFleetSpd + spdBonus) / (100 + baseFleetSpd) - 1) * perTruckVal;
+        }
+      }
+      return { u, m: 0, v: u };
+    };
     const value = (g, layout) => {
+      if (g.fleet) return fleetValue(layout);
       let u = 0, m = 0;
       if (g.lab) m = mdSaved(g.bonus, g.bonus + sumQ(layout, 'Insightful'));
       else {
@@ -82,7 +120,22 @@ export function createAutoModules(core, mwArg) {
       x.base = value(x, fixed);
       groups.push(x);
     }
-    const drawsOut = new Map(groups.filter((g) => !g.lab && usedCells(st.groups[g.id]).length).map((g) => { const mods = curMods(st.groups[g.id]); return [layoutKey(g.building, mods), report(g.building, mods).draws_pct]; }));
+    const dispatchId = (catalog.buildings ?? []).find((b) => b.name === 'Dispatch Office')?.id;
+    const hasDispatch = fleetCells(st).length > 0 || (dispatchId != null && (
+      Object.values(st.groups ?? {}).some((g) => g.building === dispatchId && g.count > 0) ||
+      Object.values(st.building_pool ?? {}).some((p) => (p?.[dispatchId] ?? 0) > 0)
+    ));
+    if (fleet && hasDispatch) {
+      const fixed = {}, cur = {};
+      for (const [slot, id] of fleetCells(st)) {
+        const d = def(id);
+        (d && movable(d) && FLEET_KINDS.has(d.kind) ? cur : fixed)[slot] = id;
+      }
+      const fg = { id: 'fleet', fleet: true, name: 'Fleet', fixed, cur, open: FLEET_CELLS.filter((c) => !(c in fixed)) };
+      fg.base = value(fg, fixed);
+      groups.push(fg);
+    }
+    const drawsOut = new Map(groups.filter((g) => !g.lab && !g.fleet && usedCells(st.groups[g.id]).length).map((g) => { const mods = curMods(st.groups[g.id]); return [layoutKey(g.building, mods), report(g.building, mods).draws_pct]; }));
     const pool = [...freeModules(st).filter(movable).map((d) => d.id), ...groups.flatMap((g) => Object.values(g.cur))];
 
     const val = (g, layout) => value(g, layout).v - g.base.v;
@@ -91,6 +144,20 @@ export function createAutoModules(core, mwArg) {
     function best(g, ids) {
       const key = g.id + ':' + [...ids].sort((a, b) => a - b).join(',');
       if (bestMemo.has(key)) return bestMemo.get(key);
+      if (g.fleet) {
+        if (ids.length > g.open.length || ids.some((m) => !FLEET_KINDS.has(def(m)?.kind))) {
+          const r = { v: -Infinity, cells: {} };
+          bestMemo.set(key, r);
+          return r;
+        }
+        const cells = {}, keep = new Set();
+        for (const [slot, m] of Object.entries(g.cur)) if (ids.includes(m)) { cells[slot] = m; keep.add(m); }
+        let idx = 0;
+        for (const m of ids) if (!keep.has(m)) { while (idx < g.open.length && g.open[idx] in cells) idx++; if (idx < g.open.length) cells[g.open[idx++]] = m; }
+        const r = { v: val(g, { ...g.fixed, ...cells }), cells };
+        bestMemo.set(key, r);
+        return r;
+      }
       let top = null;
       const curCells = Object.fromEntries(Object.entries(g.cur).filter(([, m]) => ids.includes(m)));
       if (Object.keys(curCells).length === ids.length) top = { v: val(g, { ...g.fixed, ...curCells }), cells: curCells };
@@ -150,7 +217,8 @@ export function createAutoModules(core, mwArg) {
     for (const g of groups) for (const [cell, m] of Object.entries(g.cur)) where.set(m, { group: g.id, cell });
     const to = new Map();
     if (adopt) for (const g of groups) for (const [cell, m] of Object.entries(target[g.id])) if (!(cell in g.fixed)) to.set(m, { group: g.id, cell });
-    const gname = (id) => 'group ' + id + ' (' + (groups.find((g) => g.id === id)?.name ?? bName.get(st.groups[id]?.building) ?? '?') + ')';
+    const gname = (id) => (id === 'fleet' ? 'Fleet' : 'group ' + id + ' (' + (groups.find((g) => g.id === id)?.name ?? bName.get(st.groups[id]?.building) ?? '?') + ')');
+    const locName = (loc) => (loc.group === 'fleet' ? 'Fleet slot ' + (Number(loc.cell) + 1) : gname(loc.group) + ' ' + CELL_NAME[loc.cell]);
     const gain = (id) => { const r = rows.find((x) => x.group === id); if (!r) return ''; const du = r.best - r.now, dm = r.bestM - r.nowM; return (du >= 0 ? '+' : '') + usd(du) + '/h' + (Math.abs(dm) > 0.05 ? ' · ' + (dm > 0 ? '+' : '') + dm.toFixed(1) + ' MD/h' : ''); };
     const moves = [];
     if (adopt) for (const m of pool) {
@@ -158,20 +226,28 @@ export function createAutoModules(core, mwArg) {
       if (a && b && a.group === b.group && a.cell === b.cell) continue;
       if (!a && !b) continue;
       const name = mw.name(def(m));
-      const text = name + ': ' + (a ? gname(a.group) + ' ' + CELL_NAME[a.cell] : 'free') + ' → ' + (b ? gname(b.group) + ' ' + CELL_NAME[b.cell] : 'free');
+      const text = name + ': ' + (a ? locName(a) : 'free') + ' → ' + (b ? locName(b) : 'free');
       const why = b ? gname(b.group) + ' ' + gain(b.group) : 'it costs ' + gname(a.group) + ' ' + usd(-best(groups.find((g) => g.id === a.group), [m]).v) + '/h';
       moves.push({ module: m, from: a, to: b, text, why });
     }
     const steps = [
-      ...moves.filter((x) => x.from).map((x) => ({ msg: { type: 'RemoveModule', group: x.from.group, cell: x.from.cell }, module: x.module, text: 'remove ' + x.text })),
-      ...moves.filter((x) => x.to).map((x) => ({ msg: { type: 'InstallModule', group: x.to.group, cell: x.to.cell, module: x.module }, module: x.module, text: 'install ' + x.text })),
+      ...moves.filter((x) => x.from).map((x) => x.from.group === 'fleet'
+        ? { msg: { type: 'RemoveFleetModule', slot: Number(x.from.cell) }, module: x.module, text: 'remove ' + x.text }
+        : { msg: { type: 'RemoveModule', group: x.from.group, cell: x.from.cell }, module: x.module, text: 'remove ' + x.text }),
+      ...moves.filter((x) => x.to).map((x) => x.to.group === 'fleet'
+        ? { msg: { type: 'InstallFleetModule', slot: Number(x.to.cell), module: x.module }, module: x.module, text: 'install ' + x.text }
+        : { msg: { type: 'InstallModule', group: x.to.group, cell: x.to.cell, module: x.module }, module: x.module, text: 'install ' + x.text }),
     ];
     return { target, moves, steps, cur, best: adopt ? top : cur, top, curM, topM, rows, adopt, drawsPct: drawsOut };
   }
 
-  const cellOf = (st, s) => modId(st.groups?.[s.msg.group]?.modules?.[s.msg.cell]);
-  const done = (st, s) => (s.msg.type === 'RemoveModule' ? !same(cellOf(st, s), s.module) : same(cellOf(st, s), s.module));
-  const valid = (st, s) => (s.msg.type === 'RemoveModule' ? same(cellOf(st, s), s.module)
+  const isFleetStep = (s) => s.msg.type === 'RemoveFleetModule' || s.msg.type === 'InstallFleetModule';
+  const isRemoveStep = (s) => s.msg.type === 'RemoveModule' || s.msg.type === 'RemoveFleetModule';
+  const cellOf = (st, s) => (isFleetStep(s)
+    ? (fleetCells(st).find(([slot]) => Number(slot) === Number(s.msg.slot))?.[1] ?? null)
+    : modId(st.groups?.[s.msg.group]?.modules?.[s.msg.cell]));
+  const done = (st, s) => (isRemoveStep(s) ? !same(cellOf(st, s), s.module) : same(cellOf(st, s), s.module));
+  const valid = (st, s) => (isRemoveStep(s) ? same(cellOf(st, s), s.module)
     : cellOf(st, s) == null && freeModules(st).some((d) => same(d.id, s.module)));
 
   let unloaded = false, busy = false, loopTimer = null, job = null, fails = 0, retryAt = 0, lastSig = '', lastAt = 0;
@@ -183,8 +259,14 @@ export function createAutoModules(core, mwArg) {
     if (!st || !catalog) return null;
     return { ws, st, catalog, engine, wsOpen: ws?.readyState === 1, mutTick: st.ssi?.last_user_mutation_tick ?? 0 };
   }
-  const midMove = () => !!job && job.steps.some((s) => s.msg.type === 'InstallModule' && job.removed.has(s.module));
-  const sigOf = (st) => JSON.stringify([Object.entries(st.groups ?? {}).map(([id, g]) => [id, g.count, g.recipe, g.paused, g.modules]), Object.keys(st.module_defs ?? {}), st.fleet_modules]);
+  const midMove = () => !!job && job.steps.some((s) => (s.msg.type === 'InstallModule' || s.msg.type === 'InstallFleetModule') && job.removed.has(s.module));
+  const sigOf = (st) => JSON.stringify([
+    Object.entries(st.groups ?? {}).map(([id, g]) => [id, g.count, g.recipe, g.paused, g.modules]),
+    Object.keys(st.module_defs ?? {}),
+    st.fleet_modules,
+    st.fleet_speed,
+    (st.shipments ?? []).filter((s) => (s.trucks ?? 0) > 0).map((s) => [s.from_region ?? s.region ?? 0, s.corp_region ?? 0, s.trucks, s.transit]),
+  ]);
 
   async function step(now = Date.now()) {
     if (busy || unloaded) return;
@@ -250,11 +332,21 @@ export function createAutoModules(core, mwArg) {
     ensureLoop(); render();
     return on;
   }
+  function setFleet(on) {
+    on = !!on;
+    if (conf.fleet === on) return on;
+    conf.fleet = on; save();
+    lastSig = '';
+    note('info', 'Include fleet ' + (on ? 'on' : 'off'));
+    ensureLoop(); render();
+    return on;
+  }
   const status = () => (conf.on ? 'on' : 'off') + ': ' + (info.cur != null ? usd(info.cur) + '/h from modules, best ' + usd(info.best) + '/h' : '') + (info.moves.length ? '; ' + info.moves.length + ' move(s) pending' : '') + (info.note ? '; ' + info.note : '');
 
   const CSS = '.am-box{margin:0 0 12px;padding:10px 12px;border:1px solid var(--border,rgba(255,255,255,.12));border-radius:8px;background:var(--surface-2,rgba(255,255,255,.03));font-size:12px;line-height:1.45}' +
     '.am-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.am-val{color:var(--ink-2,#b6b6ba);font-variant-numeric:tabular-nums}' +
     '.am-sw{display:inline-flex;align-items:center;gap:6px;cursor:pointer;user-select:none;font-weight:600}.am-sw input{position:absolute;opacity:0;width:0;height:0}' +
+    '.am-opt{display:inline-flex;align-items:center;gap:5px;cursor:pointer;user-select:none;color:var(--ink-2,#b6b6ba)}' +
     '.am-track{width:26px;height:14px;border-radius:7px;background:var(--surface-3,#27272a);border:1px solid var(--border,rgba(255,255,255,.18));position:relative;transition:background .15s}' +
     '.am-track::after{content:"";position:absolute;top:1px;left:1px;width:10px;height:10px;border-radius:50%;background:var(--ink-2,#b6b6ba);transition:transform .15s}' +
     '.am-sw input:checked+.am-track{background:var(--status-good,#22b573);border-color:transparent}.am-sw input:checked+.am-track::after{transform:translateX(12px);background:#fff}' +
@@ -273,16 +365,21 @@ export function createAutoModules(core, mwArg) {
     const head = panel.querySelector(':scope > .panel-head');
     if (!box) {
       const input = h('input', { type: 'checkbox', role: 'switch', 'aria-label': 'Auto modules', onchange: (e) => set(e.target.checked) });
+      const fleetIn = h('input', { type: 'checkbox', 'aria-label': 'Include fleet', 'data-am': 'fleet', onchange: (e) => setFleet(e.target.checked) });
       box = h('div', { class: 'am-box', 'data-am': 'box' },
-        h('div', { class: 'am-head' }, h('label', { class: 'am-sw', title: 'Arrange the modules over the group sockets for the most value per hour' }, input, h('span', { class: 'am-track' }), h('span', {}, 'Auto modules')), h('span', { class: 'am-val', 'data-am': 'val' })),
+        h('div', { class: 'am-head' },
+          h('label', { class: 'am-sw', title: 'Arrange the modules over the group sockets for the most value per hour' }, input, h('span', { class: 'am-track' }), h('span', {}, 'Auto modules')),
+          h('label', { class: 'am-opt', title: 'Include the 2 Fleet sockets on Logistics (Overclock and Refiner modules)' }, fleetIn, h('span', {}, 'Include fleet')),
+          h('span', { class: 'am-val', 'data-am': 'val' })),
         h('div', { class: 'am-muted', 'data-am': 'note', 'aria-live': 'polite' }), h('ul', { class: 'am-list', 'data-am': 'moves' }), h('ul', { class: 'am-list am-muted', 'data-am': 'log' }));
       uiSig = '';
     }
     if (box.previousElementSibling !== head) head.after(box);
-    const sig = JSON.stringify([conf.on, info, log]);
+    const sig = JSON.stringify([conf.on, conf.fleet, info, log]);
     if (sig === uiSig) return;
     uiSig = sig;
-    box.querySelector('input').checked = conf.on;
+    box.querySelector('input[role="switch"]').checked = conf.on;
+    box.querySelector('[data-am="fleet"]').checked = conf.fleet;
     box.querySelector('[data-am="val"]').textContent = info.cur != null ? 'Modules add ' + usd(info.cur) + '/h now · best ' + usd(info.best) + '/h' + (info.bestM ? ' (MD ' + info.curM.toFixed(0) + ' → ' + info.bestM.toFixed(0) + '/h, tie-break only)' : '') : '';
     const nt = box.querySelector('[data-am="note"]');
     nt.textContent = info.note || ''; nt.hidden = !info.note;
@@ -298,13 +395,18 @@ export function createAutoModules(core, mwArg) {
     inject();
   }
 
-  { const o = core.settings(KEY).load(); if (typeof o?.on === 'boolean') conf.on = o.on; }
+  { const o = core.settings(KEY).load(); if (typeof o?.on === 'boolean') conf.on = o.on; if (typeof o?.fleet === 'boolean') conf.fleet = o.fleet; }
   W.autoModules = {
-    set, stop: () => set(false), status, cfg, conf, drawsPct,
+    set, setFleet, stop: () => set(false), status, cfg, conf, drawsPct,
     get running() { return conf.on || midMove(); },
     plan: () => { const r = read(true); return r?.engine?.moduleReport ? plan(r.st, r.catalog, r.engine) : null; },
-    exportCfg: () => ({ on: conf.on }),
-    importCfg(o) { if (typeof o?.on !== 'boolean') return { applied: [], skipped: ['on'] }; set(o.on); return { applied: ['on'], skipped: [] }; },
+    exportCfg: () => ({ on: conf.on, fleet: conf.fleet }),
+    importCfg(o) {
+      const applied = [], skipped = [];
+      if (typeof o?.on === 'boolean') { set(o.on); applied.push('on'); } else skipped.push('on');
+      if (typeof o?.fleet === 'boolean') { setFleet(o.fleet); applied.push('fleet'); }
+      return { applied, skipped };
+    },
     _plan: plan, _step: step, _info: info,
     _unload() { unloaded = true; loopTimer?.(); loopTimer = null; domOff?.(); styleEl?.remove(); box?.remove(); mounted = false; },
   };

@@ -133,7 +133,7 @@ const mem = (disk = {}) => ({ getItem: (k) => disk[k] ?? null, setItem: (k, v) =
 const fastPacer = () => ({ beforeCommand: async () => {}, noteConfirm() {}, noteResult() {} });
 
 function clean() {
-  for (const k of ['autoModules', 'moduleWatch', 'autoUtil', 'autoWithdraw', 'autoSell', 'labRunner', 'cdFarm', 'keepOnline', 'corePlan', 'earlyGame', 'idleCore']) {
+  for (const k of ['autoCourier', 'autoModules', 'moduleWatch', 'autoUtil', 'autoWithdraw', 'autoSell', 'labRunner', 'cdFarm', 'keepOnline', 'corePlan', 'earlyGame', 'idleCore']) {
     globalThis[k]?._unload?.();
     globalThis[k] = undefined;
   }
@@ -149,6 +149,7 @@ const FEATURE_BOOT = {
   'keep-online': (c) => require('../src/features/keep-online.js').createKeepOnline(c),
   'module-watch': (c) => require('../src/features/module-watch.js').createModuleWatch(c),
   'auto-modules': (c) => require('../src/features/auto-modules.js').createAutoModules(c),
+  'auto-courier': (c) => require('../src/features/auto-courier.js').createAutoCourier(c),
 };
 function load(modules = []) {
   clean();

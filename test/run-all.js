@@ -75,6 +75,7 @@ add('engine-expand', ['bun', T('engine-expand-test.js')], [...collectDeps(T('eng
 add('retail-alloc', ['bun', T('retail-alloc-test.js')], collectDeps(T('retail-alloc-test.js')), 1);
 add('module-watch', ['bun', T('module-watch-test.js')], collectDeps(T('module-watch-test.js')), 1);
 add('auto-modules', ['bun', T('auto-modules-test.js')], [...collectDeps(T('auto-modules-test.js')), T('live-2026-11-28.json')], 2);   // real engine wasm; skips offline
+add('auto-courier', ['bun', T('auto-courier-test.js')], [...collectDeps(T('auto-courier-test.js')), T('live-board.json'), T('live-2026-11-28.json')], 2);
 const argv = process.argv.slice(2);
 const flag = (n) => argv.includes('--' + n);
 const val = (n) => (argv.find((a) => a.startsWith('--' + n + '=')) || '').slice(n.length + 3);

@@ -28,7 +28,15 @@ export interface CoreAPI {
   bought: (util: string, region: number, st: any, contracts?: any) => number;
   powerMeasure: (util: string, region: number, st: any, catalog: any, tick: number, contracts: any[], held?: any[], extra?: any, leadMin?: number) => any;
   powerPriceMult: () => number;
+  COURIER_MAX_LEVEL: number;
+  FUEL_ITEM: number;
+  FLEET_SLOTS: number;
+  FLEET_REFINER_CAP: number;
   courierCU: (st?: any) => number;
+  courierTurnaroundTicks: (st?: any, projectCut?: number) => number;
+  courierUpgradeFuelCost: (level: number) => number;
+  fleetFuelCut: (st?: any) => number;
+  fleetSpeed: (st?: any) => number;
   toast: (msg: string, opts?: any) => void;
   notify: (mod: string, title: string, body?: string) => void;
   notifyPerm: () => string;
