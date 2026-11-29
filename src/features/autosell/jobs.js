@@ -189,7 +189,7 @@ export function createAutoSellJobs({ core, store, getRenderAll, onMoveJob }) {
       return d?.side === 'Sell' && d.amount > 0 ? runValue(d, j, r) : 0;
     };
     const order = jobOrder([...jobs.values()].map((j) => [j, runOf(j)]));
-    let sent = false;
+    let sent = false, wantedCourier = false;
     for (const job of order) {
       if (state.unloaded || !jobs.has(job.deal)) continue;
       const live = Array.isArray(r.deals) ? r.deals.find((d) => d.id === job.deal) : null;
@@ -202,16 +202,23 @@ export function createAutoSellJobs({ core, store, getRenderAll, onMoveJob }) {
       if (v.kind === 'switch') { moveJob(job, v.deal, r); continue; }
       if (v.kind === 'end') { endJob(job, v.why); continue; }
       if (v.kind === 'wait') { job.status = v.why.charAt(0).toUpperCase() + v.why.slice(1); job.tone = v.tone || 'muted'; continue; }
+      wantedCourier = true;
       if (sent) { job.status = 'Waiting for the courier'; job.tone = 'good'; continue; }
-      if (cfg.jitterMs) await sleep(150 + Math.random() * cfg.jitterMs);
-      if (state.unloaded || !jobs.has(job.deal)) continue;
-      job.status = 'Shipping'; job.tone = 'good';
-      getRenderAll()();
-      await send(job, v.deal, v.n);
+      const release = core.courier?.tryAcquire ? core.courier.tryAcquire('autoSell') : () => {};
+      if (!release) { job.status = 'Waiting for the courier'; job.tone = 'good'; continue; }
+      let ok = false;
+      try {
+        if (cfg.jitterMs) await sleep(150 + Math.random() * cfg.jitterMs);
+        if (state.unloaded || !jobs.has(job.deal)) continue;
+        job.status = 'Shipping'; job.tone = 'good';
+        getRenderAll()();
+        ok = await send(job, v.deal, v.n);
+      } finally { release(!!ok); }
       sent = true;
       const x = read(true);
       if (x) { r.st = x.st; r.tick = x.tick; r.deals = x.deals ?? r.deals; }
     }
+    if (!wantedCourier) core.courier?.clearWaiting?.('autoSell');
   }
 
   async function loop() {

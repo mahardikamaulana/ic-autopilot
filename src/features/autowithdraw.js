@@ -87,21 +87,28 @@ export function createAutoWithdraw(core) {
     const r = read();
     if (!r) { for (const j of jobs.values()) { j.status = 'Waiting for the game'; j.tone = 'muted'; } return; }
     r.now = Date.now();
-    let sent = false;
+    let sent = false, wantedCourier = false;
     for (const [key, job] of jobs) {
       if (unloaded || !jobs.has(key)) continue;
       const v = decide(job, r);
       if (v.kind === 'wait') { job.status = v.why.charAt(0).toUpperCase() + v.why.slice(1); job.tone = v.tone; continue; }
+      wantedCourier = true;
       if (sent) { job.status = 'Waiting for the courier'; job.tone = 'good'; continue; }
-      if (cfg.jitterMs) await sleep(150 + Math.random() * cfg.jitterMs);
-      if (unloaded || !jobs.has(key)) continue;
-      job.status = 'Withdrawing ' + num(v.n); job.tone = 'good';
-      renderAll();
-      await send(job, v.n);
+      const release = core.courier?.tryAcquire ? core.courier.tryAcquire('autoWithdraw') : () => {};
+      if (!release) { job.status = 'Waiting for the courier'; job.tone = 'good'; continue; }
+      let ok = false;
+      try {
+        if (cfg.jitterMs) await sleep(150 + Math.random() * cfg.jitterMs);
+        if (unloaded || !jobs.has(key)) continue;
+        job.status = 'Withdrawing ' + num(v.n); job.tone = 'good';
+        renderAll();
+        ok = await send(job, v.n);
+      } finally { release(!!ok); }
       sent = true;
       const x = read(true);
       if (x) { r.st = x.st; r.tick = x.tick; }
     }
+    if (!wantedCourier) core.courier?.clearWaiting?.('autoWithdraw');
   }
 
   async function loop() {

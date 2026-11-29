@@ -9,6 +9,7 @@ import { modId, usedCells, fleetCells, freeModules } from './modules.js';
 import { createPowerHelpers, floorDesigns, COURIER_MAX_LEVEL, FUEL_ITEM, FLEET_SLOTS, FLEET_REFINER_CAP } from './power.js';
 import { createConfig } from './config.js';
 import { createPlans } from './plans.js';
+import { createCourier } from './courier.js';
 import { createUiShell } from './ui-shell.js';
 import { createUiForm, REGION_NAMES, regionName, toInt } from './ui-form.js';
 import { createMeasure, createPacerFactory } from './pacer.js';
@@ -44,6 +45,7 @@ export function createCore() {
   const power = createPowerHelpers({ walk, nowTick: socket.nowTick, W });
   const config = createConfig({ store, hasDom: HAS_DOM, W, ledgerApi: ledger.ledgerApi, toast: alerts.toast, h: uiShell.h });
   const plans = createPlans(W);
+  const courier = createCourier({ getPlanPolicy: () => plans.current()?.courier ?? plans.current()?.core?.courier ?? null });
 
   const measure = createMeasure();
   const pacer = createPacerFactory(measure);
@@ -100,6 +102,7 @@ export function createCore() {
     missingFields: config.missingFields,
     modules: { modId, usedCells, fleetCells, freeModules },
     plans,
+    courier,
     REGION_NAMES,
     regionName,
     toInt,

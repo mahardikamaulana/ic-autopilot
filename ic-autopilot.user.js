@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         IC Autopilot
 // @namespace    idlecorp-toolkit
-// @version      3.0.6
+// @version      3.0.7
 // @author       XPARAD0X
 // @description  Early-game Autopilot, CD Farm (Construction Data by building and demolishing buildings; Auto picks the cheapest source itself), Lab runner (keeps the Manufacturing Labs researching), Auto ship (an "Auto ship" button on every distributor bid), Auto utilities (an "Auto" switch that keeps the power and water subscriptions at what the groups need), Core plan, Keep online (keeps the socket alive while the tab is hidden), Module watch (alerts when a listed module matches a saved filter; never buys) and Auto modules (arranges the modules over the group sockets for the most value) for IdleCorp, each with a panel, menu or switch in the game UI. Everything runs live by default.
 // @homepageURL  https://github.com/mahardikamaulana/ic-autopilot
@@ -836,6 +836,14 @@
         console.error(e);
       }
       try {
+        if (W.autoTransfer?.running) {
+          W.autoTransfer.stop();
+          live.push("Auto transfer");
+        }
+      } catch (e) {
+        console.error(e);
+      }
+      try {
         if (W.autoUtil?.running) {
           W.autoUtil.stop();
           live.push("Auto utilities");
@@ -873,7 +881,7 @@
       addEventListener("keydown", onKey, true);
     const rep = (_k, v) => v === Infinity ? "Infinity" : v;
     const rev = (_k, v) => v === "Infinity" ? Infinity : v;
-    const MODS = ["earlyGame", "cdFarm", "labRunner", "autoUtil", "corePlan", "moduleWatch", "autoModules", "autoCourier"];
+    const MODS = ["earlyGame", "cdFarm", "labRunner", "autoUtil", "autoTransfer", "corePlan", "moduleWatch", "autoModules", "autoCourier"];
     function exportConfig() {
       const out = { app: "idlecorp-toolkit", format: 1, exportedAt: new Date().toISOString() };
       for (const m of MODS)
@@ -1013,6 +1021,16 @@
     id: "xeraphire",
     label: "Xeraphire Plan",
     desc: "Early game (Phases 1-5, this module), then the core game (Stages A-D, Core plan) up to the endgame gate, in one run.",
+    courier: "balanced",
+    transfers: {
+      priority: "fuelFirst",
+      routes: [
+        { from: 0, to: "chartered", item: "Fuel", minDest: 100, targetDest: 300, reserve: 100 },
+        { from: 0, to: "chartered", item: "Iron Frame", minDest: 10, targetDest: 30, reserve: 40 },
+        { from: 0, to: "chartered", item: "Concrete", minDest: 40, targetDest: 120, reserve: 100 },
+        { from: 0, to: "chartered", item: "Glass", minDest: 20, targetDest: 60, reserve: 50 }
+      ]
+    },
     early: {
       defaults: {
         sawmills: 6,
@@ -1413,6 +1431,16 @@
     id: "truck-chain",
     label: "Truck Chain",
     desc: "Ground up (0) to maximum self-sufficient Truck production: fast early bootstrap, furniture cash/CD engine to Refinery & Chemical Plant, then bottom-up floor-upgraded Truck chain scaling to full Heartland capacity.",
+    courier: "transferFirst",
+    transfers: {
+      priority: "kitFirst",
+      routes: [
+        { from: 0, to: "chartered", item: "Fuel", minDest: 150, targetDest: 400, reserve: 100 },
+        { from: 0, to: "chartered", item: "Iron Frame", minDest: 20, targetDest: 60, reserve: 40 },
+        { from: 0, to: "chartered", item: "Concrete", minDest: 60, targetDest: 180, reserve: 100 },
+        { from: 0, to: "chartered", item: "Glass", minDest: 30, targetDest: 90, reserve: 50 }
+      ]
+    },
     early: {
       ...XERAPHIRE.early,
       defaults: { ...XERAPHIRE.early.defaults, neverSell: [...XERAPHIRE.early.defaults.neverSell] },
@@ -1503,6 +1531,20 @@
     id: "power-grid",
     label: "Power Grid",
     desc: "Ground up (0) to self-sufficient 24/7 power production (3:2 Coal Mines at x3 to Power Plants at x2), scaling to Heartland capacity and selling surplus power contracts.",
+    courier: "balanced",
+    transfers: {
+      priority: [
+        { type: "jobPriority" },
+        { type: "tier", label: "Power fuel", match: { items: ["Coal", "Fuel"] }, tier: 100 },
+        { type: "tier", label: "Kit parts", match: { items: ["Concrete", "Iron Frame", "Wooden Frame"] }, tier: 80 },
+        { type: "deficitRatio" },
+        { type: "roundRobin" }
+      ],
+      routes: [
+        { from: 0, to: "chartered", item: "Coal", minDest: 200, targetDest: 600, reserve: 400 },
+        { from: 0, to: "chartered", item: "Fuel", minDest: 100, targetDest: 300, reserve: 100 }
+      ]
+    },
     early: {
       ...XERAPHIRE.early,
       defaults: {
@@ -1648,6 +1690,348 @@
       copy: (o) => Object.fromEntries(Object.entries(o ?? {}).map(([k, v]) => [k, Array.isArray(v) ? [...v] : v]))
     };
     return plans;
+  }
+
+  // src/core/courier.js
+  var COURIER_POLICIES = {
+    balanced: {
+      id: "balanced",
+      label: "Balanced",
+      order: ["autoTransfer", "autoWithdraw", "autoSell"],
+      maxConsecutive: 3
+    },
+    transferFirst: {
+      id: "transferFirst",
+      label: "Transfers first",
+      order: ["autoTransfer", "autoWithdraw", "autoSell"],
+      maxConsecutive: 5
+    },
+    sellFirst: {
+      id: "sellFirst",
+      label: "Auto ship first",
+      order: ["autoSell", "autoWithdraw", "autoTransfer"],
+      maxConsecutive: 3
+    }
+  };
+  var PRIORITY_PRESETS = {
+    balanced: [
+      { type: "jobPriority" },
+      { type: "deficitRatio" },
+      { type: "roundRobin" }
+    ],
+    fuelFirst: [
+      { type: "jobPriority" },
+      { type: "tier", label: "Fuel", match: { items: ["Fuel"] }, tier: 100 },
+      { type: "tier", label: "Kit parts", match: { items: ["Iron Frame", "Concrete", "Glass", "Wooden Frame"] }, tier: 80 },
+      { type: "deficitRatio" },
+      { type: "roundRobin" }
+    ],
+    kitFirst: [
+      { type: "jobPriority" },
+      { type: "tier", label: "Kit parts", match: { items: ["Iron Frame", "Concrete", "Glass", "Wooden Frame"] }, tier: 100 },
+      { type: "tier", label: "Fuel", match: { items: ["Fuel"] }, tier: 80 },
+      { type: "deficitRatio" },
+      { type: "roundRobin" }
+    ],
+    starvationFirst: [
+      { type: "deficitRatio" },
+      { type: "roundRobin" }
+    ]
+  };
+  function resolvePolicy(spec) {
+    if (typeof spec === "string") {
+      const p = COURIER_POLICIES[spec] ?? COURIER_POLICIES.balanced;
+      return { id: p.id, label: p.label, order: [...p.order], maxConsecutive: p.maxConsecutive };
+    }
+    if (spec && Array.isArray(spec.order) && spec.order.length) {
+      return {
+        id: spec.id ?? "custom",
+        label: spec.label ?? "Custom",
+        order: [...spec.order],
+        maxConsecutive: Math.max(1, Math.floor(Number(spec.maxConsecutive) || 3))
+      };
+    }
+    const d = COURIER_POLICIES.balanced;
+    return { id: d.id, label: d.label, order: [...d.order], maxConsecutive: d.maxConsecutive };
+  }
+  function resolveRules(spec) {
+    if (typeof spec === "string") {
+      return (PRIORITY_PRESETS[spec] ?? PRIORITY_PRESETS.balanced).map((r) => ({ ...r }));
+    }
+    if (Array.isArray(spec) && spec.length) {
+      return spec.map((r) => ({ ...r }));
+    }
+    if (spec && typeof spec === "object") {
+      const out = [];
+      if (Array.isArray(spec.rules))
+        out.push(...spec.rules.map((r) => ({ ...r })));
+      if (typeof spec.preset === "string")
+        out.push(...(PRIORITY_PRESETS[spec.preset] ?? []).map((r) => ({ ...r })));
+      if (out.length)
+        return out;
+    }
+    return PRIORITY_PRESETS.balanced.map((r) => ({ ...r }));
+  }
+  function buildCatalogIndex(catalog) {
+    const byName = new Map;
+    const byId = new Map;
+    for (const it of catalog?.items ?? []) {
+      if (!it)
+        continue;
+      byId.set(it.id, it);
+      if (typeof it.name === "string")
+        byName.set(it.name.toLowerCase(), it.id);
+    }
+    return { byName, byId };
+  }
+  function asEntry(x) {
+    if (x && typeof x === "object" && "job" in x)
+      return x;
+    return { job: x, decision: null, destStock: 0, inFlight: 0, destEff: 0, load: 0 };
+  }
+  function listMatch(val, allowed) {
+    if (allowed == null)
+      return true;
+    const arr = Array.isArray(allowed) ? allowed : [allowed];
+    return arr.includes(val);
+  }
+  function matchTier(entry, match, catIdx) {
+    if (!match)
+      return true;
+    const job = entry.job ?? {};
+    if (match.items != null) {
+      const arr = Array.isArray(match.items) ? match.items : [match.items];
+      const hit = arr.some((x) => {
+        if (typeof x === "number")
+          return x === job.item;
+        if (typeof x === "string") {
+          const id = catIdx.byName.get(x.toLowerCase());
+          return id != null && id === job.item;
+        }
+        return false;
+      });
+      if (!hit)
+        return false;
+    }
+    if (!listMatch(job.from, match.from))
+      return false;
+    if (!listMatch(job.to, match.to))
+      return false;
+    if (match.regions != null) {
+      const regs = Array.isArray(match.regions) ? match.regions : [match.regions];
+      if (!regs.includes(job.from) && !regs.includes(job.to))
+        return false;
+    }
+    if (match.tags != null) {
+      const req = Array.isArray(match.tags) ? match.tags : [match.tags];
+      const have = Array.isArray(job.tags) ? job.tags : [];
+      if (!req.some((t) => have.includes(t)))
+        return false;
+    }
+    return true;
+  }
+  function compileSteps(rules) {
+    const steps = [];
+    for (let i = 0;i < rules.length; i++) {
+      const r = rules[i];
+      if (!r || !r.type)
+        continue;
+      if (r.type === "tier") {
+        const tiers = [r];
+        while (i + 1 < rules.length && rules[i + 1]?.type === "tier")
+          tiers.push(rules[++i]);
+        steps.push({ type: "tierGroup", tiers });
+      } else {
+        steps.push(r);
+      }
+    }
+    return steps;
+  }
+  function evalStep(step, entry, catIdx) {
+    const job = entry.job ?? {};
+    switch (step.type) {
+      case "jobPriority": {
+        const p = Number.isFinite(Number(job.priority)) && job.priority !== null && job.priority !== "" ? Number(job.priority) : 0;
+        return { dir: -1, val: p, reason: p !== 0 ? "Priority " + p : "" };
+      }
+      case "tierGroup": {
+        let bestTier = 0, label = "";
+        for (const t of step.tiers) {
+          if (!matchTier(entry, t.match, catIdx))
+            continue;
+          const score = Number(t.tier ?? 50);
+          if (score > bestTier) {
+            bestTier = score;
+            label = t.label || "Tier " + score;
+          }
+        }
+        return { dir: -1, val: bestTier, reason: label };
+      }
+      case "deficitRatio": {
+        const minDest = Math.max(1, Number(job.minDest) || 1);
+        const destEff = Number.isFinite(entry.destEff) ? entry.destEff : (Number(entry.destStock) || 0) + (Number(entry.inFlight) || 0);
+        const ratio = destEff / minDest;
+        return { dir: 1, val: ratio, reason: "Starved " + Math.round(ratio * 100) + "%" };
+      }
+      case "fullLoad": {
+        const load = Number(entry.load) || 0;
+        const n = Number(entry.decision?.n) || 0;
+        const full = load > 0 && n >= load ? 1 : 0;
+        return { dir: -1, val: full, reason: full ? "Full load" : "" };
+      }
+      case "roundRobin": {
+        const last = Number(job.last) || 0;
+        return { dir: 1, val: last, reason: "Round-robin" };
+      }
+      default:
+        return { dir: 0, val: 0, reason: "" };
+    }
+  }
+  function rankJobs(entries, rulesSpec, ctx = {}) {
+    const list = Array.isArray(entries) ? entries.slice() : [];
+    if (list.length <= 1)
+      return list;
+    const rules = resolveRules(rulesSpec);
+    const steps = compileSteps(rules);
+    const catIdx = buildCatalogIndex(ctx.catalog);
+    const scored = list.map((raw, idx) => {
+      const entry = asEntry(raw);
+      const vals = steps.map((s) => evalStep(s, entry, catIdx));
+      return { raw, idx, vals };
+    });
+    scored.sort((a, b) => {
+      for (let i = 0;i < steps.length; i++) {
+        const va = a.vals[i].val, vb = b.vals[i].val;
+        if (va === vb)
+          continue;
+        const dir = steps[i].type === "deficitRatio" || steps[i].type === "roundRobin" ? 1 : -1;
+        return (va - vb) * dir;
+      }
+      return a.idx - b.idx;
+    });
+    return scored.map((s) => s.raw);
+  }
+  function explainJob(raw, rulesSpec, ctx = {}) {
+    const entry = asEntry(raw);
+    const rules = resolveRules(rulesSpec);
+    const steps = compileSteps(rules);
+    const catIdx = buildCatalogIndex(ctx.catalog);
+    for (const s of steps) {
+      const res = evalStep(s, entry, catIdx);
+      if (res.reason && (s.type === "jobPriority" && res.val !== 0 || s.type === "tierGroup" && res.val > 0 || s.type === "fullLoad" && res.val > 0)) {
+        return res.reason;
+      }
+    }
+    const def = steps.find((s) => s.type === "deficitRatio");
+    if (def)
+      return evalStep(def, entry, catIdx).reason;
+    return "Default";
+  }
+  var LOCK_TTL_MS = 15000;
+  var WAITER_TTL_MS = 5000;
+  function createCourier({ getPlanPolicy, now = () => Date.now() } = {}) {
+    let holder = null;
+    let heldSince = 0;
+    let streakOwner = null;
+    let streakCount = 0;
+    let policyOverride = null;
+    const waiters = new Map;
+    const lastUsed = new Map;
+    function prune() {
+      const t = now();
+      if (holder && t - heldSince > LOCK_TTL_MS) {
+        holder = null;
+        heldSince = 0;
+      }
+      for (const [k, exp] of waiters)
+        if (t >= exp)
+          waiters.delete(k);
+    }
+    function effectivePolicy() {
+      return resolvePolicy(policyOverride ?? getPlanPolicy?.() ?? COURIER_POLICIES.balanced);
+    }
+    function setPolicy(spec) {
+      policyOverride = spec == null || spec === "plan" ? null : spec;
+      return effectivePolicy();
+    }
+    function noteWaiting(owner) {
+      if (!owner)
+        return;
+      waiters.set(owner, now() + WAITER_TTL_MS);
+    }
+    function clearWaiting(owner) {
+      if (!owner)
+        return;
+      waiters.delete(owner);
+    }
+    function busyBy() {
+      prune();
+      return holder;
+    }
+    function canGo(owner) {
+      prune();
+      if (holder && holder !== owner) {
+        return { ok: false, why: "courier busy (" + holder + ")" };
+      }
+      const pol = effectivePolicy();
+      const otherWaiters = [...waiters.keys()].filter((w) => w !== owner);
+      if (otherWaiters.length && streakOwner === owner && streakCount >= pol.maxConsecutive) {
+        return { ok: false, why: "yielding courier turn" };
+      }
+      const myRank = pol.order.indexOf(owner);
+      if (myRank !== 0 && otherWaiters.length) {
+        const rankOf = (o) => {
+          const idx = pol.order.indexOf(o);
+          return idx < 0 ? pol.order.length : idx;
+        };
+        const myR = rankOf(owner);
+        const higher = otherWaiters.find((w) => rankOf(w) < myR && !(streakOwner === w && streakCount >= pol.maxConsecutive));
+        if (higher)
+          return { ok: false, why: "yielding courier to " + higher };
+      }
+      return { ok: true };
+    }
+    function tryAcquire(owner) {
+      const v = canGo(owner);
+      if (!v.ok) {
+        noteWaiting(owner);
+        return null;
+      }
+      holder = owner;
+      heldSince = now();
+      waiters.delete(owner);
+      let released = false;
+      return function release(sent = false) {
+        if (released)
+          return;
+        released = true;
+        if (holder === owner) {
+          holder = null;
+          heldSince = 0;
+        }
+        if (sent) {
+          streakCount = streakOwner === owner ? streakCount + 1 : 1;
+          streakOwner = owner;
+          lastUsed.set(owner, now());
+        }
+      };
+    }
+    return {
+      COURIER_POLICIES,
+      PRIORITY_PRESETS,
+      resolvePolicy,
+      resolveRules,
+      rankJobs,
+      explainJob,
+      effectivePolicy,
+      setPolicy,
+      busyBy,
+      noteWaiting,
+      clearWaiting,
+      canGo,
+      tryAcquire,
+      _state: () => ({ holder, streakOwner, streakCount, waiters: [...waiters.keys()], lastUsed: Object.fromEntries(lastUsed) })
+    };
   }
 
   // src/core/ui.css
@@ -3701,6 +4085,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     const power = createPowerHelpers({ walk, nowTick: socket.nowTick, W });
     const config = createConfig({ store, hasDom: HAS_DOM, W, ledgerApi: ledger.ledgerApi, toast: alerts.toast, h: uiShell.h });
     const plans = createPlans(W);
+    const courier = createCourier({ getPlanPolicy: () => plans.current()?.courier ?? plans.current()?.core?.courier ?? null });
     const measure = createMeasure();
     const pacer = createPacerFactory(measure);
     if (typeof addEventListener === "function")
@@ -3755,6 +4140,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       missingFields: config.missingFields,
       modules: { modId, usedCells, fleetCells, freeModules },
       plans,
+      courier,
       REGION_NAMES,
       regionName,
       toInt,
@@ -7023,7 +7409,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         return d?.side === "Sell" && d.amount > 0 ? runValue(d, j, r) : 0;
       };
       const order = jobOrder([...jobs.values()].map((j) => [j, runOf(j)]));
-      let sent = false;
+      let sent = false, wantedCourier = false;
       for (const job of order) {
         if (state.unloaded || !jobs.has(job.deal))
           continue;
@@ -7049,19 +7435,31 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
           job.tone = v.tone || "muted";
           continue;
         }
+        wantedCourier = true;
         if (sent) {
           job.status = "Waiting for the courier";
           job.tone = "good";
           continue;
         }
-        if (cfg.jitterMs)
-          await sleep(150 + Math.random() * cfg.jitterMs);
-        if (state.unloaded || !jobs.has(job.deal))
+        const release = core.courier?.tryAcquire ? core.courier.tryAcquire("autoSell") : () => {};
+        if (!release) {
+          job.status = "Waiting for the courier";
+          job.tone = "good";
           continue;
-        job.status = "Shipping";
-        job.tone = "good";
-        getRenderAll()();
-        await send(job, v.deal, v.n);
+        }
+        let ok = false;
+        try {
+          if (cfg.jitterMs)
+            await sleep(150 + Math.random() * cfg.jitterMs);
+          if (state.unloaded || !jobs.has(job.deal))
+            continue;
+          job.status = "Shipping";
+          job.tone = "good";
+          getRenderAll()();
+          ok = await send(job, v.deal, v.n);
+        } finally {
+          release(!!ok);
+        }
         sent = true;
         const x = read(true);
         if (x) {
@@ -7070,6 +7468,8 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
           r.deals = x.deals ?? r.deals;
         }
       }
+      if (!wantedCourier)
+        core.courier?.clearWaiting?.("autoSell");
     }
     async function loop() {
       if (loopOn)
@@ -7607,7 +8007,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         return;
       }
       r.now = Date.now();
-      let sent = false;
+      let sent = false, wantedCourier = false;
       for (const [key, job] of jobs) {
         if (unloaded || !jobs.has(key))
           continue;
@@ -7617,19 +8017,31 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
           job.tone = v.tone;
           continue;
         }
+        wantedCourier = true;
         if (sent) {
           job.status = "Waiting for the courier";
           job.tone = "good";
           continue;
         }
-        if (cfg.jitterMs)
-          await sleep(150 + Math.random() * cfg.jitterMs);
-        if (unloaded || !jobs.has(key))
+        const release = core.courier?.tryAcquire ? core.courier.tryAcquire("autoWithdraw") : () => {};
+        if (!release) {
+          job.status = "Waiting for the courier";
+          job.tone = "good";
           continue;
-        job.status = "Withdrawing " + num(v.n);
-        job.tone = "good";
-        renderAll();
-        await send(job, v.n);
+        }
+        let ok = false;
+        try {
+          if (cfg.jitterMs)
+            await sleep(150 + Math.random() * cfg.jitterMs);
+          if (unloaded || !jobs.has(key))
+            continue;
+          job.status = "Withdrawing " + num(v.n);
+          job.tone = "good";
+          renderAll();
+          ok = await send(job, v.n);
+        } finally {
+          release(!!ok);
+        }
         sent = true;
         const x = read(true);
         if (x) {
@@ -7637,6 +8049,8 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
           r.tick = x.tick;
         }
       }
+      if (!wantedCourier)
+        core.courier?.clearWaiting?.("autoWithdraw");
     }
     async function loop() {
       if (loopOn)
@@ -7842,6 +8256,884 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         }
       })();
     return W.autoWithdraw;
+  }
+
+  // src/features/autotransfer/jobs.js
+  var MAX_FAILS3 = 5;
+  function createAutoTransferJobs({ core, getRenderAll }) {
+    const { regionName, toInt } = core;
+    const num = core.ui.num;
+    const sleep = core.sleep;
+    const KEY = "autoTransfer.v1";
+    const TAG = "AT";
+    const cfg = { cycleMs: 1000, confirmMs: 1e4, jitterMs: 450, backoffMs: 5000 };
+    const conf = { priorityMode: "plan" };
+    const state = { unloaded: false };
+    let catRef = null, itemMap = null;
+    function itemOf(catalog, id) {
+      if (catalog !== catRef) {
+        catRef = catalog;
+        itemMap = new Map((catalog?.items ?? []).map((i) => [i.id, i]));
+      }
+      return itemMap.get(id);
+    }
+    const nameOf = (r, id) => itemOf(r?.catalog, id)?.name ?? "item " + id;
+    const loadOf = (it, st) => Math.floor((core.courierCU?.(st) ?? 1e4) / Math.max(1, it?.cargo_weight || 1));
+    const stockOf = (st, region, item) => Number(st?.stock?.[region]?.[item] ?? st?.stock?.[String(region)]?.[String(item)] ?? 0);
+    const regionOpen = (st, region) => region === 0 || Number(st?.charters?.[region] ?? st?.charters?.[String(region)] ?? 0) > 0;
+    const inFlightTo = (st, region, item) => {
+      let total = 0;
+      for (const s of st?.shipments ?? []) {
+        if ((s.corp_region ?? s.region) === region && s.item === item && !s.returning && !s.to_exchange && s.amount > 0) {
+          total += Number(s.amount) || 0;
+        }
+      }
+      return total;
+    };
+    const keyOf = (from, to, item) => `${from}:${to}:${item}`;
+    const jobs = new Map;
+    let loopOn = false, wake = null;
+
+    class ConnError extends Error {
+    }
+    function clean(j) {
+      if (!j || !Number.isFinite(+j.item))
+        return null;
+      const from = toInt(j.from, 0, 3, -1);
+      const to = toInt(j.to, 0, 3, -1);
+      const item = toInt(j.item, 0, 1e9, -1);
+      if (from < 0 || to < 0 || item < 0 || from === to)
+        return null;
+      const minDest = toInt(j.minDest, 1, 1000000000000, 1);
+      const targetDest = Math.max(minDest, toInt(j.targetDest ?? minDest, 1, 1000000000000, minDest));
+      const reserve = toInt(j.reserve, 0, 1000000000000, 0);
+      const priority = j.priority == null || j.priority === "" ? null : toInt(j.priority, -1e6, 1e6, null);
+      const paused = !!j.paused;
+      return {
+        from,
+        to,
+        item,
+        minDest,
+        targetDest,
+        reserve,
+        fullLoads: !!j.fullLoads,
+        priority,
+        paused,
+        moved: toInt(j.moved, 0, 1000000000000000, 0),
+        last: toInt(j.last, 0, 1000000000000000, 0),
+        fails: 0,
+        retryAt: 0,
+        status: paused ? "Paused" : "Starting",
+        tone: paused ? "muted" : ""
+      };
+    }
+    const serializable = (j) => ({
+      from: j.from,
+      to: j.to,
+      item: j.item,
+      minDest: j.minDest,
+      targetDest: j.targetDest,
+      reserve: j.reserve,
+      fullLoads: j.fullLoads,
+      priority: j.priority,
+      paused: j.paused,
+      moved: j.moved,
+      last: j.last
+    });
+    function save() {
+      core.settings(KEY).save({
+        priorityMode: conf.priorityMode,
+        jobs: [...jobs.values()].map(serializable)
+      });
+    }
+    function validPriorityMode(mode) {
+      if (mode === "plan")
+        return "plan";
+      const presets = core.courier?.PRIORITY_PRESETS ?? {};
+      return mode && presets[mode] ? mode : "plan";
+    }
+    function restore() {
+      const o = core.settings(KEY).load();
+      if (!o)
+        return;
+      conf.priorityMode = validPriorityMode(o.priorityMode);
+      for (const j of Array.isArray(o.jobs) ? o.jobs : []) {
+        const c = clean(j);
+        if (c && jobs.size < 100)
+          jobs.set(keyOf(c.from, c.to, c.item), c);
+      }
+    }
+    function read(fresh = false) {
+      const { ws, st, catalog } = core.walk(fresh);
+      if (!st || !catalog)
+        return null;
+      core.seeTick(st.ssi?.last_user_mutation_tick);
+      return {
+        st,
+        catalog,
+        ws,
+        wsOpen: ws?.readyState === 1,
+        tick: core.nowTick(),
+        shipId: st.next_shipment_id ?? 0,
+        mutTick: st.ssi?.last_user_mutation_tick ?? 0
+      };
+    }
+    function activeRules(override) {
+      const spec = override !== undefined ? override : conf.priorityMode === "plan" ? core.plans?.current?.()?.transfers?.priority : conf.priorityMode;
+      return core.courier?.resolveRules ? core.courier.resolveRules(spec) : [];
+    }
+    function decide(job, r) {
+      if (job.paused)
+        return { kind: "wait", why: "paused", tone: "muted" };
+      if (job.from === job.to)
+        return { kind: "wait", why: "source and destination are the same region", tone: "warn" };
+      if (!regionOpen(r.st, job.from))
+        return { kind: "wait", why: regionName(job.from) + " charter not unlocked", tone: "muted" };
+      if (!regionOpen(r.st, job.to))
+        return { kind: "wait", why: regionName(job.to) + " charter not unlocked", tone: "muted" };
+      const destStock = stockOf(r.st, job.to, job.item);
+      const inFlight = inFlightTo(r.st, job.to, job.item);
+      const destEff = destStock + inFlight;
+      if (destEff >= job.minDest) {
+        return {
+          kind: "wait",
+          why: regionName(job.to) + " at " + num(destStock) + (inFlight ? " (+" + num(inFlight) + " in transit)" : "") + " ≥ " + num(job.minDest),
+          tone: "muted",
+          destStock,
+          inFlight,
+          destEff
+        };
+      }
+      const target = Math.max(job.targetDest || job.minDest, job.minDest);
+      const need = Math.max(1, Math.ceil(target - destEff));
+      const srcStock = stockOf(r.st, job.from, job.item);
+      const resKeep = job.from === 0 ? Number(r.reserved?.[job.item]) || 0 : 0;
+      const keep = Math.max(job.reserve, resKeep);
+      const spare = Math.floor(srcStock - keep);
+      const it = itemOf(r.catalog, job.item);
+      const load = loadOf(it, r.st);
+      const want = Math.min(load, need);
+      const n = Math.min(want, spare);
+      if (n < 1) {
+        return {
+          kind: "wait",
+          why: "waiting for " + nameOf(r, job.item) + " in " + regionName(job.from) + (keep ? " above " + num(keep) + (keep > job.reserve ? " (reserved)" : "") : ""),
+          tone: "muted",
+          destStock,
+          inFlight,
+          destEff,
+          load
+        };
+      }
+      if (job.fullLoads && n < want) {
+        return {
+          kind: "wait",
+          why: "waiting for a full load (" + num(n) + " of " + num(want) + ")",
+          tone: "muted",
+          destStock,
+          inFlight,
+          destEff,
+          load
+        };
+      }
+      const ready = r.st.courier_ready_at ?? 0;
+      if (r.tick && r.tick < ready) {
+        return {
+          kind: "wait",
+          why: "courier ready in " + Math.max(1, Math.ceil((ready - r.tick) / 2)) + " s",
+          tone: "good",
+          destStock,
+          inFlight,
+          destEff,
+          load
+        };
+      }
+      if (r.now != null && r.now < job.retryAt) {
+        return {
+          kind: "wait",
+          why: "retrying in " + Math.ceil((job.retryAt - r.now) / 1000) + " s",
+          tone: "warn",
+          destStock,
+          inFlight,
+          destEff,
+          load
+        };
+      }
+      return { kind: "send", n, destStock, inFlight, destEff, need, load };
+    }
+    function rankCandidates(entries, catalog, rulesOverride) {
+      const rules = activeRules(rulesOverride);
+      return core.courier?.rankJobs ? core.courier.rankJobs(entries, rules, { catalog }) : entries;
+    }
+    async function send(job, n) {
+      const r = read(true);
+      if (!r)
+        throw new ConnError("game state not found");
+      if (!r.wsOpen)
+        throw new ConnError("socket not open");
+      const id0 = r.shipId, src0 = stockOf(r.st, job.from, job.item);
+      const d0 = core.markSend(r.mutTick);
+      r.ws.send(JSON.stringify({ type: "TransferStock", from: job.from, to: job.to, item: job.item, amount: n, courier: true }));
+      const ok = await core.waitConfirm({
+        read,
+        d0,
+        timeoutMs: cfg.confirmMs,
+        pred: (x) => x.shipId > id0 || stockOf(x.st, job.from, job.item) < src0,
+        closed: () => {
+          throw new ConnError("socket closed while waiting");
+        }
+      });
+      if (!ok) {
+        const after = read();
+        if (after && after.st.courier_ready_at > after.tick) {
+          job.status = "Courier was taken: waiting";
+          job.tone = "muted";
+          return false;
+        }
+        if (core.link().state !== "open") {
+          job.status = "Waiting for the game connection";
+          job.tone = "muted";
+          return false;
+        }
+        job.fails++;
+        job.retryAt = Date.now() + Math.min(60000, cfg.backoffMs * 2 ** job.fails);
+        core.ledger.add(TAG, "fail", "not confirmed: transfer " + num(n) + " " + nameOf(r, job.item) + " (" + job.fails + "/" + MAX_FAILS3 + ")");
+        if (job.fails >= MAX_FAILS3) {
+          job.fails = 0;
+          job.retryAt = Date.now() + 600000;
+          core.ledger.add(TAG, "fail", "the server did not apply " + MAX_FAILS3 + " transfers in a row: this route retries every 10 min");
+        }
+        return false;
+      }
+      job.fails = 0;
+      job.retryAt = 0;
+      job.last = Date.now();
+      job.moved += n;
+      save();
+      core.ledger.add(TAG, "action", "transferred " + num(n) + " " + nameOf(r, job.item) + ": " + regionName(job.from) + " → " + regionName(job.to));
+      return true;
+    }
+    async function cycle() {
+      const r = read();
+      if (!r) {
+        for (const j of jobs.values()) {
+          j.status = "Waiting for the game";
+          j.tone = "muted";
+        }
+        return;
+      }
+      r.now = Date.now();
+      r.reserved = core.reserves?.merged?.()?.items ?? {};
+      const ready = [];
+      for (const [key, job] of jobs) {
+        if (state.unloaded || !jobs.has(key))
+          continue;
+        const v = decide(job, r);
+        if (v.kind === "wait") {
+          job.status = v.why.charAt(0).toUpperCase() + v.why.slice(1);
+          job.tone = v.tone || "muted";
+        } else {
+          ready.push({ key, job, decision: v, destStock: v.destStock, inFlight: v.inFlight, destEff: v.destEff, load: v.load });
+        }
+      }
+      if (!ready.length) {
+        core.courier?.clearWaiting?.("autoTransfer");
+        return;
+      }
+      const ordered = rankCandidates(ready, r.catalog);
+      let sent = false;
+      for (const entry of ordered) {
+        const { key, job, decision } = entry;
+        if (state.unloaded || !jobs.has(key))
+          continue;
+        if (sent) {
+          job.status = "Waiting for the courier";
+          job.tone = "good";
+          continue;
+        }
+        const release = core.courier?.tryAcquire ? core.courier.tryAcquire("autoTransfer") : () => {};
+        if (!release) {
+          job.status = "Waiting for the courier";
+          job.tone = "good";
+          continue;
+        }
+        let ok = false;
+        try {
+          if (cfg.jitterMs)
+            await sleep(150 + Math.random() * cfg.jitterMs);
+          if (state.unloaded || !jobs.has(key))
+            continue;
+          job.status = "Transferring " + num(decision.n);
+          job.tone = "good";
+          getRenderAll()();
+          ok = await send(job, decision.n);
+        } finally {
+          release(!!ok);
+        }
+        sent = true;
+      }
+    }
+    const activeCount = () => [...jobs.values()].filter((j) => !j.paused).length;
+    async function loop() {
+      if (loopOn)
+        return;
+      loopOn = true;
+      try {
+        while (!state.unloaded && activeCount() > 0) {
+          try {
+            await cycle();
+          } catch (e) {
+            if (!(e instanceof ConnError))
+              console.error("[autoTransfer]", e);
+            for (const j of jobs.values()) {
+              if (!j.paused) {
+                j.status = "Connection lost: " + (e.message || e);
+                j.tone = "warn";
+              }
+            }
+            getRenderAll()();
+            await sleep(5000);
+          }
+          getRenderAll()();
+          await new Promise((res) => {
+            wake = res;
+            core.sleepWake(cfg.cycleMs).then(res);
+          });
+          wake = null;
+        }
+        if (!activeCount())
+          core.courier?.clearWaiting?.("autoTransfer");
+      } finally {
+        loopOn = false;
+        getRenderAll()();
+      }
+    }
+    function start(opts = {}) {
+      const c = clean(opts);
+      if (!c)
+        throw new Error("invalid transfer route (check from, to, item)");
+      const key = keyOf(c.from, c.to, c.item);
+      const prev = jobs.get(key);
+      if (prev) {
+        Object.assign(prev, {
+          minDest: c.minDest,
+          targetDest: c.targetDest,
+          reserve: c.reserve,
+          fullLoads: c.fullLoads,
+          priority: c.priority,
+          paused: c.paused,
+          fails: 0,
+          retryAt: 0,
+          status: c.paused ? "Paused" : "Starting",
+          tone: c.paused ? "muted" : ""
+        });
+      } else {
+        jobs.set(key, c);
+      }
+      save();
+      core.ledger.add(TAG, "info", (prev ? "updated" : "started") + " transfer " + nameOf(read(), c.item) + ": " + regionName(c.from) + " → " + regionName(c.to) + " (min " + num(c.minDest) + ", target " + num(c.targetDest) + ")");
+      if (activeCount() > 0)
+        loop();
+      wake?.();
+      getRenderAll()();
+      return key;
+    }
+    function stop(key) {
+      const list = key == null ? [...jobs.keys()] : [String(key)].filter((k) => jobs.has(k));
+      for (const k of list) {
+        const j = jobs.get(k);
+        jobs.delete(k);
+        core.ledger.add(TAG, "info", "transfer " + nameOf(read(), j.item) + " (" + regionName(j.from) + " → " + regionName(j.to) + ") stopped (" + num(j.moved) + " transferred)");
+      }
+      if (list.length)
+        save();
+      if (!activeCount())
+        core.courier?.clearWaiting?.("autoTransfer");
+      wake?.();
+      getRenderAll()();
+      return list.length;
+    }
+    function pause(key, paused) {
+      const j = jobs.get(String(key));
+      if (!j)
+        return false;
+      j.paused = paused === undefined ? !j.paused : !!paused;
+      j.status = j.paused ? "Paused" : "Starting";
+      j.tone = "muted";
+      save();
+      if (!j.paused)
+        loop();
+      else if (!activeCount())
+        core.courier?.clearWaiting?.("autoTransfer");
+      wake?.();
+      getRenderAll()();
+      return j.paused;
+    }
+    function setPriorityPreset(mode) {
+      conf.priorityMode = validPriorityMode(mode);
+      save();
+      getRenderAll()();
+      return conf.priorityMode;
+    }
+    function applyPlanRoutes(planId, opts = {}) {
+      const r = read();
+      const catalog = opts.catalog ?? r?.catalog;
+      const st = opts.st ?? r?.st;
+      if (!catalog)
+        throw new Error("catalog not loaded");
+      const plan = planId ? core.plans?.get?.(planId) : core.plans?.current?.();
+      const templates = plan?.transfers?.routes ?? [];
+      const byName = new Map((catalog.items ?? []).map((it) => [String(it.name).toLowerCase(), it]));
+      let count = 0;
+      for (const tpl of templates) {
+        const it = typeof tpl.item === "number" ? itemOf(catalog, tpl.item) : byName.get(String(tpl.item).toLowerCase());
+        if (!it)
+          continue;
+        const fromList = tpl.from === "chartered" ? [1, 2, 3].filter((reg) => regionOpen(st, reg)) : [toInt(tpl.from, 0, 3, 0)];
+        const toList = tpl.to === "chartered" ? [1, 2, 3].filter((reg) => regionOpen(st, reg)) : [toInt(tpl.to, 0, 3, 0)];
+        for (const from of fromList) {
+          for (const to of toList) {
+            if (from === to || !regionOpen(st, from) || !regionOpen(st, to))
+              continue;
+            start({
+              from,
+              to,
+              item: it.id,
+              minDest: tpl.minDest,
+              targetDest: tpl.targetDest,
+              reserve: tpl.reserve ?? 0,
+              fullLoads: !!tpl.fullLoads,
+              priority: tpl.priority ?? null
+            });
+            count++;
+          }
+        }
+      }
+      return { count, planId: plan?.id ?? null };
+    }
+    const listJobs = () => [...jobs.entries()].map(([key, j]) => ({ key, ...serializable(j), status: j.status, tone: j.tone }));
+    const status = () => listJobs().map((j) => nameOf(read(), j.item) + " (" + regionName(j.from) + " → " + regionName(j.to) + "): " + num(j.moved) + " transferred, " + j.status).join(`
+`) || "no routes";
+    function exportCfg() {
+      return { priorityMode: conf.priorityMode, jobs: [...jobs.values()].map(serializable) };
+    }
+    function importCfg(o) {
+      const applied = [], skipped = [];
+      if (!o || typeof o !== "object")
+        return { applied, skipped: ["not an object"] };
+      if ("priorityMode" in o) {
+        const m = validPriorityMode(o.priorityMode);
+        if (o.priorityMode === "plan" || core.courier?.PRIORITY_PRESETS?.[o.priorityMode]) {
+          conf.priorityMode = m;
+          applied.push("priorityMode");
+        } else {
+          skipped.push("priorityMode");
+        }
+      }
+      if (Array.isArray(o.jobs)) {
+        jobs.clear();
+        for (const j of o.jobs) {
+          const c = clean(j);
+          if (c && jobs.size < 100)
+            jobs.set(keyOf(c.from, c.to, c.item), c);
+        }
+        applied.push("jobs");
+      } else if ("jobs" in o) {
+        skipped.push("jobs");
+      }
+      save();
+      if (activeCount() > 0)
+        loop();
+      wake?.();
+      getRenderAll()();
+      return { applied, skipped };
+    }
+    return {
+      cfg,
+      conf,
+      jobs,
+      state,
+      num,
+      itemOf,
+      nameOf,
+      loadOf,
+      stockOf,
+      regionOpen,
+      inFlightTo,
+      keyOf,
+      read,
+      activeRules,
+      decide,
+      rankCandidates,
+      start,
+      stop,
+      pause,
+      setPriorityPreset,
+      applyPlanRoutes,
+      listJobs,
+      status,
+      activeCount,
+      exportCfg,
+      importCfg,
+      restore,
+      loop,
+      wakeUp: () => wake?.()
+    };
+  }
+
+  // src/features/autotransfer/ui.js
+  function createAutoTransferUi({ core, hasDom, store, jobsApi, onOpenState }) {
+    const { h, REGION_NAMES, regionName, toInt } = core;
+    const K = core.ui;
+    const { jobs, conf, state, num, itemOf, nameOf, loadOf, stockOf, regionOpen, inFlightTo, read, activeRules, start, stop, pause, setPriorityPreset, applyPlanRoutes, activeCount } = jobsApi;
+    const UI_KEY = "autoTransfer.ui";
+    const ui = (() => {
+      try {
+        return { open: false, x: null, y: null, tab: "routes", ...JSON.parse(store?.getItem(UI_KEY) || "{}") };
+      } catch {
+        return { open: false, x: null, y: null, tab: "routes" };
+      }
+    })();
+    const saveUi = () => {
+      try {
+        store?.setItem(UI_KEY, JSON.stringify(ui));
+      } catch {}
+    };
+    const ICON = '<svg class="nav-icon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h11M12 4l3 3-3 3"/><path d="M16 13H5M8 10l-3 3 3 3" style="stroke:var(--nav-accent)"/></svg>';
+    const CSS = ".at-panel{--kind:#3bb5a3}.at-card{display:grid;gap:6px;padding:8px 10px;border-radius:8px;border:1px solid var(--border,rgba(255,255,255,.09));background:var(--surface-2,#1d1d20)}" + ".at-head{display:flex;align-items:center;justify-content:space-between;gap:8px}.at-title{font-weight:600;font-size:13px}" + ".at-meta{font-size:12px;color:var(--ink-2,#b6b6ba);font-variant-numeric:tabular-nums}.at-status{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px}" + ".at-pill{padding:1px 7px;border-radius:999px;font-size:11px;background:var(--surface-3,#27272a);color:var(--ink-2,#b6b6ba)}" + ".at-pill.good{background:rgba(34,181,115,.14);color:var(--status-good,#22b573)}.at-pill.warn{background:rgba(242,169,59,.14);color:var(--status-warn,#f2a93b)}";
+    const QUICK_ITEMS = ["Fuel", "Iron Frame", "Concrete", "Glass"];
+    let P = null, chrome = null, styleEl = null, timer = null, editingKey = null;
+    const refs = {};
+    function resolveItemId(catalog, val) {
+      const s = String(val ?? "").trim();
+      if (!s)
+        return null;
+      if (/^\d+$/.test(s)) {
+        const it = itemOf(catalog, +s);
+        return it ? it.id : null;
+      }
+      const low = s.toLowerCase();
+      const hit = (catalog?.items ?? []).find((it) => String(it.name).toLowerCase() === low);
+      return hit ? hit.id : null;
+    }
+    function populateRegions(sel, st, selected) {
+      const cur = String(selected ?? sel.value ?? 0);
+      const sig = REGION_NAMES.map((n, i) => i + ":" + (regionOpen(st, i) ? 1 : 0)).join(",");
+      if (sel.dataset.sig !== sig) {
+        sel.dataset.sig = sig;
+        sel.replaceChildren(...REGION_NAMES.map((name, i) => h("option", { value: String(i) }, name + (regionOpen(st, i) ? "" : " (locked)"))));
+      }
+      if (sel.value !== cur)
+        sel.value = cur;
+    }
+    function populateItems(catalog) {
+      const items = (catalog?.items ?? []).filter((it) => it.id > 0).slice().sort((a, b) => a.name.localeCompare(b.name));
+      const sig = String(items.length);
+      if (refs.datalist.dataset.sig === sig)
+        return;
+      refs.datalist.dataset.sig = sig;
+      refs.datalist.replaceChildren(...items.map((it) => h("option", { value: it.name })));
+    }
+    function loadEditor(j) {
+      const r = read();
+      editingKey = j ? jobsApi.keyOf(j.from, j.to, j.item) : null;
+      refs.from.value = String(j?.from ?? 0);
+      refs.to.value = String(j?.to ?? 1);
+      refs.itemIn.value = j ? nameOf(r, j.item) : "Fuel";
+      refs.minIn.value = String(j?.minDest ?? 100);
+      refs.targetIn.value = String(j?.targetDest ?? 300);
+      refs.reserveIn.value = String(j?.reserve ?? 100);
+      refs.prioIn.value = j?.priority == null ? "" : String(j.priority);
+      refs.fullIn.checked = !!j?.fullLoads;
+      refs.saveBtn.textContent = editingKey ? "Update route" : "Add route";
+      refs.cancelBtn.hidden = !editingKey;
+      renderPreview();
+    }
+    function renderPreview() {
+      const r = read();
+      if (!r) {
+        refs.preview.textContent = "Waiting for game state…";
+        return;
+      }
+      const from = toInt(refs.from.value, 0, 3, 0);
+      const to = toInt(refs.to.value, 0, 3, 1);
+      const itemId = resolveItemId(r.catalog, refs.itemIn.value);
+      if (itemId == null) {
+        refs.preview.textContent = "Pick a valid item name or ID.";
+        return;
+      }
+      if (from === to) {
+        refs.preview.textContent = "Source and destination regions must differ.";
+        return;
+      }
+      const it = itemOf(r.catalog, itemId);
+      const src = stockOf(r.st, from, itemId);
+      const dst = stockOf(r.st, to, itemId);
+      const fly = inFlightTo(r.st, to, itemId);
+      const load = loadOf(it, r.st);
+      refs.preview.textContent = `${regionName(from)}: ${num(src)} · ${regionName(to)}: ${num(dst)}${fly ? " (+" + num(fly) + " in transit)" : ""} · Load: ${num(load)}/trip`;
+    }
+    function onSaveRoute(e) {
+      e?.preventDefault();
+      const r = read();
+      if (!r) {
+        core.toast("Game state not loaded yet", "error");
+        return;
+      }
+      const from = toInt(refs.from.value, 0, 3, 0);
+      const to = toInt(refs.to.value, 0, 3, 1);
+      const item = resolveItemId(r.catalog, refs.itemIn.value);
+      if (item == null) {
+        core.toast("Unknown item: " + refs.itemIn.value, "error");
+        return;
+      }
+      if (from === to) {
+        core.toast("Source and destination must be different regions", "error");
+        return;
+      }
+      const minDest = toInt(refs.minIn.value, 1, 1000000000000, 100);
+      const targetDest = Math.max(minDest, toInt(refs.targetIn.value || minDest, 1, 1000000000000, minDest));
+      const reserve = toInt(refs.reserveIn.value, 0, 1000000000000, 0);
+      const rawPrio = refs.prioIn.value.trim();
+      const priority = rawPrio === "" ? null : toInt(rawPrio, -1e6, 1e6, null);
+      const fullLoads = !!refs.fullIn.checked;
+      const nextKey = jobsApi.keyOf(from, to, item);
+      if (editingKey && editingKey !== nextKey)
+        stop(editingKey);
+      start({ from, to, item, minDest, targetDest, reserve, fullLoads, priority });
+      loadEditor(null);
+      render();
+    }
+    function buildPanel() {
+      refs.badge = h("span", { class: "idc-badge" });
+      const planLabel = () => core.plans?.current?.()?.label ?? "Active plan";
+      const prioOpts = [
+        { id: "plan", label: "Follow active plan (" + planLabel() + ")" },
+        { id: "balanced", label: "Balanced" },
+        { id: "fuelFirst", label: "Fuel first" },
+        { id: "kitFirst", label: "Kit parts first" },
+        { id: "starvationFirst", label: "Starvation first" }
+      ];
+      refs.prioSel = h("select", { class: "idc-sel", "aria-label": "Priority rules", onchange: () => setPriorityPreset(refs.prioSel.value) }, ...prioOpts.map((o) => h("option", { value: o.id }, o.label)));
+      refs.applyPlanBtn = h("button", {
+        type: "button",
+        onclick: () => {
+          try {
+            const res = applyPlanRoutes();
+            core.toast(res.count ? `Applied ${res.count} route${res.count > 1 ? "s" : ""} from plan` : "No unlocked charter routes to apply", res.count ? "success" : "info");
+            render();
+          } catch (err) {
+            core.toast(err.message, "error");
+          }
+        }
+      }, "Apply plan routes");
+      refs.policyDesc = h("div", { class: "idc-desc" });
+      const prioGroup = K.group("Priority & plan", K.field("Priority rules", refs.prioSel, refs.policyDesc), h("div", { class: "idc-tools" }, refs.applyPlanBtn));
+      refs.from = h("select", { class: "idc-sel", "aria-label": "From region", onchange: renderPreview });
+      refs.to = h("select", { class: "idc-sel", "aria-label": "To region", onchange: renderPreview });
+      refs.datalist = h("datalist", { id: "at-items-list" });
+      refs.itemIn = h("input", { type: "text", list: "at-items-list", placeholder: "Item name or ID", "aria-label": "Item", oninput: renderPreview });
+      refs.quickBar = h("div", { class: "idc-quicks" }, ...QUICK_ITEMS.map((name) => h("button", {
+        type: "button",
+        onclick: () => {
+          refs.itemIn.value = name;
+          renderPreview();
+        }
+      }, name)));
+      refs.minIn = h("input", { type: "number", min: "1", value: "100", "aria-label": "Min destination stock" });
+      refs.targetIn = h("input", { type: "number", min: "1", value: "300", "aria-label": "Target destination stock" });
+      refs.reserveIn = h("input", { type: "number", min: "0", value: "100", "aria-label": "Source reserve" });
+      refs.prioIn = h("input", { type: "number", placeholder: "Auto", "aria-label": "Route priority override" });
+      refs.fullIn = h("input", { type: "checkbox" });
+      refs.preview = h("div", { class: "idc-desc" });
+      refs.saveBtn = h("button", { type: "submit", class: "primary" }, "Add route");
+      refs.cancelBtn = h("button", { type: "button", hidden: true, onclick: () => loadEditor(null) }, "Cancel");
+      const form = h("form", { onsubmit: onSaveRoute, class: "idc-group" }, refs.datalist, h("div", { class: "idc-two" }, K.field("From", refs.from), K.field("To", refs.to)), K.field("Item", h("div", { class: "idc-inp" }, refs.itemIn), refs.quickBar), h("div", { class: "idc-two" }, K.field("Min dest", h("div", { class: "idc-inp" }, refs.minIn)), K.field("Target dest", h("div", { class: "idc-inp" }, refs.targetIn))), h("div", { class: "idc-two" }, K.field("Source reserve", h("div", { class: "idc-inp" }, refs.reserveIn)), K.field("Priority (opt.)", h("div", { class: "idc-inp" }, refs.prioIn))), h("label", { class: "idc-check" }, refs.fullIn, h("span", {}, "Full courier loads only", h("small", {}, "Wait until a full load (or full deficit) is ready in source stock"))), refs.preview, h("div", { class: "idc-tools" }, refs.saveBtn, refs.cancelBtn));
+      refs.routesList = h("div", { class: "idc-group" });
+      const routesPane = [prioGroup, K.group("Add / edit route", form), K.group("Active routes", refs.routesList)];
+      const logt = K.logTab({ mod: "AT", clearable: false });
+      refs.logv = logt.logv;
+      P = K.createPanel({
+        id: "at",
+        title: "Auto transfer",
+        cls: "at-panel",
+        state: ui,
+        save: saveUi,
+        headExtra: [refs.badge],
+        tabs: [{ id: "routes", label: "Routes", content: routesPane }, { id: "log", label: "Log", content: logt.content }],
+        onClose: () => panel(false),
+        onTab: () => render(),
+        opener: () => chrome?.opener,
+        defaultPlace: () => ({ right: 20 })
+      });
+      loadEditor(null);
+    }
+    function renderRoutes(r) {
+      const active = activeCount();
+      refs.badge.textContent = active ? `${active} active` : "Idle";
+      refs.badge.className = "idc-badge" + (active ? " live" : "");
+      const plan = core.plans?.current?.();
+      const planOpt = refs.prioSel.querySelector('option[value="plan"]');
+      if (planOpt)
+        planOpt.textContent = "Follow active plan (" + (plan?.label ?? "default") + ")";
+      if (refs.prioSel.value !== conf.priorityMode)
+        refs.prioSel.value = conf.priorityMode;
+      const pol = core.courier?.effectivePolicy?.();
+      refs.policyDesc.textContent = pol ? `Courier queue: ${pol.order.join(" → ")} (max ${pol.maxConsecutive} in a row)` : "";
+      refs.applyPlanBtn.disabled = !r || !plan?.transfers?.routes?.length;
+      if (r) {
+        populateRegions(refs.from, r.st, refs.from.value || "0");
+        populateRegions(refs.to, r.st, refs.to.value || "1");
+        populateItems(r.catalog);
+      }
+      renderPreview();
+      if (!jobs.size) {
+        refs.routesList.replaceChildren(h("div", { class: "idc-desc" }, "No cross-region routes yet. Add one above or apply routes from the active plan."));
+        return;
+      }
+      const rules = activeRules();
+      const cards = [...jobs.entries()].map(([key, j]) => {
+        const src = r ? stockOf(r.st, j.from, j.item) : 0;
+        const dst = r ? stockOf(r.st, j.to, j.item) : 0;
+        const fly = r ? inFlightTo(r.st, j.to, j.item) : 0;
+        const reason = core.courier?.explainJob ? core.courier.explainJob({ job: j, destStock: dst, inFlight: fly, destEff: dst + fly }, rules, { catalog: r?.catalog }) : "";
+        const pillCls = "at-pill" + (j.tone === "good" ? " good" : j.tone === "warn" ? " warn" : "");
+        return h("div", { class: "at-card", "data-route": key }, h("div", { class: "at-head" }, h("span", { class: "at-title" }, `${nameOf(r, j.item)} · ${regionName(j.from)} → ${regionName(j.to)}`), h("span", { class: pillCls }, j.status || "Idle")), h("div", { class: "at-meta" }, `${num(src)} → ${num(dst)}${fly ? " (+" + num(fly) + " in transit)" : ""} · min ${num(j.minDest)} / target ${num(j.targetDest)} · keep ${num(j.reserve)}`), h("div", { class: "at-status" }, h("span", { class: "idc-desc" }, `${reason ? reason + " · " : ""}${num(j.moved)} moved`), h("div", { class: "idc-tools" }, h("button", { type: "button", onclick: () => pause(key) }, j.paused ? "Resume" : "Pause"), h("button", { type: "button", onclick: () => loadEditor(j) }, "Edit"), h("button", { type: "button", onclick: () => stop(key) }, "Stop"))));
+      });
+      refs.routesList.replaceChildren(...cards);
+    }
+    function render() {
+      if (!hasDom || state.unloaded)
+        return;
+      const r = read();
+      const active = activeCount();
+      const tone = active ? "run" : "";
+      chrome?.setPill(active ? String(active) : "", tone, !active);
+      chrome?.setChip(active ? `Transfers ${active}` : "Transfers", tone, active ? `${active} active transfer route${active > 1 ? "s" : ""}` : "Inter-region transfers");
+      const open = !!P?.el.isConnected;
+      chrome?.setOpen(open);
+      if (open) {
+        K.setTone(P.dot, tone);
+        renderRoutes(r);
+        K.syncLog(P, ui, refs.logv);
+      }
+    }
+    function panel(show = true, opts = {}) {
+      if (!hasDom || state.unloaded)
+        return;
+      if (show) {
+        if (!P)
+          buildPanel();
+        P.mount(opts);
+      } else
+        P?.unmount();
+      ui.open = !!show;
+      saveUi();
+      onOpenState?.(ui.open);
+      render();
+    }
+    const onResize = () => P?.place();
+    function mountUi() {
+      if (!styleEl) {
+        styleEl = h("style", { id: "at-style" }, CSS);
+        document.head.append(styleEl);
+      }
+      chrome = K.createChrome({
+        label: "Transfers",
+        navTitle: "Inter-region stock balancer (Auto transfer)",
+        icon: ICON,
+        navClass: "at-tab",
+        chipClass: "at-chip",
+        onToggle: () => K.togglePanel(P, ui, panel),
+        navInsert: (nav, el) => nav.insertBefore(el, nav.querySelector(".lab-tab")?.nextSibling ?? null),
+        chipInsert: (tools, el) => tools.insertBefore(el, tools.querySelector(".tip-anchor") || null)
+      });
+      chrome.mount();
+      timer = setInterval(render, 1000);
+      if (ui.open)
+        panel(true);
+      else
+        render();
+      addEventListener("resize", onResize);
+    }
+    function unmountUi() {
+      clearInterval(timer);
+      timer = null;
+      P?.unmount();
+      chrome?.unmount();
+      styleEl?.remove();
+      styleEl = null;
+      P = chrome = null;
+      removeEventListener("resize", onResize);
+    }
+    return { render, panel, mountUi, unmountUi };
+  }
+
+  // src/features/autotransfer/index.js
+  function createAutoTransfer(core) {
+    const W = typeof window !== "undefined" ? window : globalThis;
+    if (!core)
+      throw new Error("the shared core did not load");
+    const HAS_DOM = typeof document !== "undefined" && !!document.body;
+    const store = (() => {
+      try {
+        return W.localStorage ?? null;
+      } catch {
+        return null;
+      }
+    })();
+    if (W.autoTransfer?._unload)
+      W.autoTransfer._unload();
+    let ui = null;
+    const jobsApi = createAutoTransferJobs({
+      core,
+      getRenderAll: () => ui?.render ?? (() => {})
+    });
+    ui = createAutoTransferUi({ core, hasDom: HAS_DOM, store, jobsApi });
+    W.autoTransfer = {
+      start: jobsApi.start,
+      stop: jobsApi.stop,
+      pause: jobsApi.pause,
+      applyPlanRoutes: jobsApi.applyPlanRoutes,
+      setPriorityPreset: jobsApi.setPriorityPreset,
+      jobs: jobsApi.listJobs,
+      status: jobsApi.status,
+      open: (show = true, opts) => ui.panel(show, opts),
+      cfg: jobsApi.cfg,
+      conf: jobsApi.conf,
+      exportCfg: jobsApi.exportCfg,
+      importCfg: jobsApi.importCfg,
+      get running() {
+        return jobsApi.activeCount() > 0;
+      },
+      _decide: jobsApi.decide,
+      _rank: jobsApi.rankCandidates,
+      _activeRules: jobsApi.activeRules,
+      _unload() {
+        jobsApi.state.unloaded = true;
+        jobsApi.jobs.clear();
+        jobsApi.wakeUp();
+        core.courier?.clearWaiting?.("autoTransfer");
+        ui.unmountUi();
+      }
+    };
+    jobsApi.restore();
+    if (HAS_DOM)
+      (async () => {
+        while (!document.querySelector(".primary-navigation") || !jobsApi.read()) {
+          if (jobsApi.state.unloaded)
+            return;
+          await core.sleep(500);
+        }
+        if (jobsApi.state.unloaded)
+          return;
+        ui.mountUi();
+        if (jobsApi.activeCount() > 0) {
+          core.ledger.add("AT", "info", "resumed " + jobsApi.activeCount() + " auto transfer route" + (jobsApi.activeCount() > 1 ? "s" : ""));
+          jobsApi.loop();
+        }
+      })();
+    return W.autoTransfer;
   }
 
   // src/features/utilities.js
@@ -18716,6 +20008,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
   boot("Lab runner", () => createLabRunner(core));
   boot("Auto ship", () => createAutoSell(core));
   boot("Auto withdraw", () => createAutoWithdraw(core));
+  boot("Auto transfer", () => createAutoTransfer(core));
   boot("Auto utilities", () => createAutoUtil(core));
   boot("keep-online", () => createKeepOnline(core));
   var mw = boot("module watch", () => createModuleWatch(core));

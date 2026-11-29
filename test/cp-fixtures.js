@@ -133,7 +133,7 @@ const mem = (disk = {}) => ({ getItem: (k) => disk[k] ?? null, setItem: (k, v) =
 const fastPacer = () => ({ beforeCommand: async () => {}, noteConfirm() {}, noteResult() {} });
 
 function clean() {
-  for (const k of ['autoCourier', 'autoModules', 'moduleWatch', 'autoUtil', 'autoWithdraw', 'autoSell', 'labRunner', 'cdFarm', 'keepOnline', 'corePlan', 'earlyGame', 'idleCore']) {
+  for (const k of ['autoCourier', 'autoModules', 'moduleWatch', 'autoUtil', 'autoTransfer', 'autoWithdraw', 'autoSell', 'labRunner', 'cdFarm', 'keepOnline', 'corePlan', 'earlyGame', 'idleCore']) {
     globalThis[k]?._unload?.();
     globalThis[k] = undefined;
   }
@@ -145,6 +145,7 @@ const FEATURE_BOOT = {
   lab: (c) => require('../src/features/lab/index.js').createLabRunner(c),
   autosell: (c) => require('../src/features/autosell/index.js').createAutoSell(c),
   autowithdraw: (c) => require('../src/features/autowithdraw.js').createAutoWithdraw(c),
+  autotransfer: (c) => require('../src/features/autotransfer/index.js').createAutoTransfer(c),
   utilities: (c) => require('../src/features/utilities.js').createAutoUtil(c),
   'keep-online': (c) => require('../src/features/keep-online.js').createKeepOnline(c),
   'module-watch': (c) => require('../src/features/module-watch.js').createModuleWatch(c),

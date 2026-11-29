@@ -12,6 +12,7 @@ export function createConfig({ store, hasDom, W, ledgerApi, toast, h }) {
     try { if (W.labRunner?.running) { W.labRunner.stop(); live.push('Lab'); } } catch (e) { console.error(e); }
     try { if (W.autoSell?.running) { W.autoSell.stop(); live.push('Auto ship'); } } catch (e) { console.error(e); }
     try { if (W.autoWithdraw?.running) { W.autoWithdraw.stop(); live.push('Auto withdraw'); } } catch (e) { console.error(e); }
+    try { if (W.autoTransfer?.running) { W.autoTransfer.stop(); live.push('Auto transfer'); } } catch (e) { console.error(e); }
     try { if (W.autoUtil?.running) { W.autoUtil.stop(); live.push('Auto utilities'); } } catch (e) { console.error(e); }
     try { if (W.autoModules?.running) { W.autoModules.stop(); live.push('Auto modules'); } } catch (e) { console.error(e); }
     try { if (W.autoCourier?.running) { W.autoCourier.stop(); live.push('Auto courier'); } } catch (e) { console.error(e); }
@@ -25,7 +26,7 @@ export function createConfig({ store, hasDom, W, ledgerApi, toast, h }) {
 
   const rep = (_k, v) => (v === Infinity ? 'Infinity' : v);
   const rev = (_k, v) => (v === 'Infinity' ? Infinity : v);
-  const MODS = ['earlyGame', 'cdFarm', 'labRunner', 'autoUtil', 'corePlan', 'moduleWatch', 'autoModules', 'autoCourier'];
+  const MODS = ['earlyGame', 'cdFarm', 'labRunner', 'autoUtil', 'autoTransfer', 'corePlan', 'moduleWatch', 'autoModules', 'autoCourier'];
 
   function exportConfig() {
     const out = { app: 'idlecorp-toolkit', format: 1, exportedAt: new Date().toISOString() };

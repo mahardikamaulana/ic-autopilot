@@ -2,6 +2,7 @@ export interface CoreAPI {
   h: (tag: string, attrs?: Record<string, any> | null, ...children: any[]) => any;
   ui: any;
   plans: any;
+  courier: any;
   planner: any;
   coreMath: any;
   retailAlloc: any;

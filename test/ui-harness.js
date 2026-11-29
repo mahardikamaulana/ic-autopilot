@@ -117,7 +117,7 @@ async function open(width = 1280, height = 800, motion = false, shell = false) {
 async function load(page) {
   await page.addScriptTag({ content: script });
   // attached, not visible: the game hides its sidebar below 900px (the tabs are still there for its mobile menu)
-  for (const s of ['.egp-tab', '.cdf-tab', '.lab-tab']) await page.waitForSelector(s, { state: 'attached', timeout: 15000 });
+  for (const s of ['.egp-tab', '.cdf-tab', '.lab-tab', '.at-tab']) await page.waitForSelector(s, { state: 'attached', timeout: 15000 });
 }
 
 let failed = 0;
@@ -370,11 +370,11 @@ function mainCtx(page) {
 // Each shard is independent (own browser page, own fake game) so the runner can run them side by side.
 async function sectionChrome(page, { q, attr, count, visible, ui }) {
   // chrome
-  ok(await count('.egp-tab') === 1 && await count('.cdf-tab') === 1 && await count('.lab-tab') === 1 && await count('.egp-chip') === 1 && await count('.cdf-chip') === 1 && await count('.lab-chip') === 1, 'sidebar tabs and top-bar chips mounted once each');
+  ok(await count('.egp-tab') === 1 && await count('.cdf-tab') === 1 && await count('.lab-tab') === 1 && await count('.at-tab') === 1 && await count('.egp-chip') === 1 && await count('.cdf-chip') === 1 && await count('.lab-chip') === 1 && await count('.at-chip') === 1, 'sidebar tabs and top-bar chips mounted once each');
   const navOrder = (await page.$$eval('.primary-navigation .page-tab', (n) => n.map((e) => (e.querySelector('.nav-text') || e).textContent.trim().split(/\s/)[0]))).join();
-  ok(navOrder === 'Corp,Market,Autopilot,CD,Lab', 'Autopilot tab sits above CD Farm tab, Lab tab below it', navOrder);
-  const chipOrder = (await page.$$eval('.topbar-tools > *', (n) => n.map((e) => e.className.split(' ').find((c) => /^(egp|cdf|lab)-chip$|^tip-anchor$/.test(c)) || '?'))).join();
-  ok(chipOrder === 'egp-chip,cdf-chip,lab-chip,tip-anchor', 'top-bar chips: Autopilot, CD Farm, Lab, then the game\'s own', chipOrder);
+  ok(navOrder === 'Corp,Market,Autopilot,CD,Lab,Transfers', 'Autopilot tab sits above CD Farm tab, Lab tab below it, Transfers below Lab', navOrder);
+  const chipOrder = (await page.$$eval('.topbar-tools > *', (n) => n.map((e) => e.className.split(' ').find((c) => /^(egp|cdf|lab|at)-chip$|^tip-anchor$/.test(c)) || '?'))).join();
+  ok(chipOrder === 'egp-chip,cdf-chip,lab-chip,at-chip,tip-anchor', 'top-bar chips: Autopilot, CD Farm, Lab, Transfers, then the game\'s own', chipOrder);
 
   // React re-renders the sidebar and top bar inside #root: the tab and chip must come back, once each, with the right label
   await page.evaluate(() => { document.querySelector('.egp-tab').remove(); document.querySelector('.cdf-chip').remove(); });
@@ -913,9 +913,9 @@ async function sectionModules(page) {
 
 async function sectionUnload(page, { q, attr, count, visible, ui }) {
   // unload leaves nothing behind
-  await page.evaluate(() => { window.earlyGame._unload(); window.cdFarm._unload(); window.labRunner._unload(); window.autoUtil._unload(); window.idleCore._unload(); });
-  await until(page, () => !document.querySelector('.idc-panel, .idc-chip, .idc-tab, .idc-toasts, #idc-style, .au-sw, .au-note, #au-style'));
-  ok(await page.evaluate(() => !document.querySelector('.idc-panel, .idc-chip, .idc-tab, .idc-toasts, #idc-style, .au-sw, .au-note, #au-style')), 'unload removes panels, chrome, toasts and the stylesheet');
+  await page.evaluate(() => { window.earlyGame._unload(); window.cdFarm._unload(); window.labRunner._unload(); window.autoTransfer?._unload(); window.autoUtil._unload(); window.idleCore._unload(); });
+  await until(page, () => !document.querySelector('.idc-panel, .idc-chip, .idc-tab, .idc-toasts, #idc-style, #at-style, .au-sw, .au-note, #au-style'));
+  ok(await page.evaluate(() => !document.querySelector('.idc-panel, .idc-chip, .idc-tab, .idc-toasts, #idc-style, #at-style, .au-sw, .au-note, #au-style')), 'unload removes panels, chrome, toasts and the stylesheet');
 }
 
 // The early plan hands over to Core plan in the same panel. The saved live corp (Stage B board) is one research away from Plan done:

@@ -9,6 +9,7 @@ interface Window {
   labRunner?: any;
   autoSell?: any;
   autoWithdraw?: any;
+  autoTransfer?: any;
   autoUtil?: any;
   keepOnline?: any;
   moduleWatch?: any;

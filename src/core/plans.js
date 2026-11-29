@@ -27,6 +27,16 @@ export const testCond = (c, a) => checkCond(c, a)[0];
 export const XERAPHIRE = {
   id: 'xeraphire', label: 'Xeraphire Plan',
   desc: 'Early game (Phases 1-5, this module), then the core game (Stages A-D, Core plan) up to the endgame gate, in one run.',
+  courier: 'balanced',
+  transfers: {
+    priority: 'fuelFirst',
+    routes: [
+      { from: 0, to: 'chartered', item: 'Fuel', minDest: 100, targetDest: 300, reserve: 100 },
+      { from: 0, to: 'chartered', item: 'Iron Frame', minDest: 10, targetDest: 30, reserve: 40 },
+      { from: 0, to: 'chartered', item: 'Concrete', minDest: 40, targetDest: 120, reserve: 100 },
+      { from: 0, to: 'chartered', item: 'Glass', minDest: 20, targetDest: 60, reserve: 50 },
+    ],
+  },
   early: {
     defaults: {
       sawmills: 6,
@@ -336,6 +346,16 @@ const TRUCK_CHAIN_ITEMS = [
 export const TRUCK_CHAIN = {
   id: 'truck-chain', label: 'Truck Chain',
   desc: 'Ground up (0) to maximum self-sufficient Truck production: fast early bootstrap, furniture cash/CD engine to Refinery & Chemical Plant, then bottom-up floor-upgraded Truck chain scaling to full Heartland capacity.',
+  courier: 'transferFirst',
+  transfers: {
+    priority: 'kitFirst',
+    routes: [
+      { from: 0, to: 'chartered', item: 'Fuel', minDest: 150, targetDest: 400, reserve: 100 },
+      { from: 0, to: 'chartered', item: 'Iron Frame', minDest: 20, targetDest: 60, reserve: 40 },
+      { from: 0, to: 'chartered', item: 'Concrete', minDest: 60, targetDest: 180, reserve: 100 },
+      { from: 0, to: 'chartered', item: 'Glass', minDest: 30, targetDest: 90, reserve: 50 },
+    ],
+  },
   early: {
     ...XERAPHIRE.early,
     defaults: { ...XERAPHIRE.early.defaults, neverSell: [...XERAPHIRE.early.defaults.neverSell] },
@@ -417,6 +437,20 @@ const POWER_GRID_ITEMS = [
 export const POWER_GRID = {
   id: 'power-grid', label: 'Power Grid',
   desc: 'Ground up (0) to self-sufficient 24/7 power production (3:2 Coal Mines at x3 to Power Plants at x2), scaling to Heartland capacity and selling surplus power contracts.',
+  courier: 'balanced',
+  transfers: {
+    priority: [
+      { type: 'jobPriority' },
+      { type: 'tier', label: 'Power fuel', match: { items: ['Coal', 'Fuel'] }, tier: 100 },
+      { type: 'tier', label: 'Kit parts', match: { items: ['Concrete', 'Iron Frame', 'Wooden Frame'] }, tier: 80 },
+      { type: 'deficitRatio' },
+      { type: 'roundRobin' },
+    ],
+    routes: [
+      { from: 0, to: 'chartered', item: 'Coal', minDest: 200, targetDest: 600, reserve: 400 },
+      { from: 0, to: 'chartered', item: 'Fuel', minDest: 100, targetDest: 300, reserve: 100 },
+    ],
+  },
   early: {
     ...XERAPHIRE.early,
     defaults: {
