@@ -1,7 +1,8 @@
 export function registerLadderDirector(cp, core) {
   const M = core.coreMath;
   const LT = core.plans.current().core.directors.ladder;
-  const STORE = LT.tables.bankFor, [RIG, REFINERY] = LT.tables.after;
+  const STORE = LT.tables.bankFor, AFTER = LT.tables.after ?? [];
+  const RIG = AFTER[0] ?? 'Oil Rig', REFINERY = AFTER[1] ?? 'Refinery';
   const NAME = 'ladder', WALL_CD = 5000 + cp._refineryCd;
   const fmt = (n) => Math.round(n).toLocaleString('en-US');
   const cfgOf = () => cp.cfg;
@@ -46,9 +47,18 @@ export function registerLadderDirector(cp, core) {
     }
     if (stage === 'D' || stage === 'END') {
       if (ctx.retailOk !== true) return { key: 'D-wait', need: false, pause: true, why: 'stage D: the store has not passed the retail checkpoint' + (ctx.retailOk === false ? (ctx.retailFail ? ' (it failed: a new run measures the capped output)' : ' (it failed with no unsold stock, so no cap: a new run checks again)') : ' yet') };
-      if (!gone(v, RIG)) return { key: 'D', need: needOf(v, RIG), arm: true, ladder: true };
-      if (!gone(v, REFINERY)) return { key: 'D', need: needOf(v, REFINERY, v.unlocked(RIG) ? '' : RIG + ' research running'), arm: true, ladder: true };
-      return { key: 'D-done', need: false, why: 'Refinery research started: no CD need left' };
+      const refIdx = AFTER.indexOf(REFINERY);
+      for (let i = 0; i < AFTER.length; i++) {
+        if (refIdx >= 0 && i > refIdx && !v.unlocked(REFINERY)) break;
+        const name = AFTER[i];
+        if (gone(v, name)) continue;
+        const b = v.idB(name), tech = b == null ? null : v.N.techs.find((t) => t.building === b);
+        const reqName = tech?.requires != null ? v.C.buildings[tech.requires]?.name : null;
+        if (reqName && !gone(v, reqName)) continue;
+        const note = reqName && !v.unlocked(reqName) ? reqName + ' research running' : '';
+        return { key: 'D', need: needOf(v, name, note), arm: true, ladder: true };
+      }
+      return { key: 'D-done', need: false, why: (v.unlocked(REFINERY) ? 'all planned unlocks started' : REFINERY + ' research started') + ': no CD need left' };
     }
     return null;
   }

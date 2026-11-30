@@ -520,6 +520,194 @@ export function registerEndgameDirector(cp, core) {
     return { wait: sc.product + ' Chain at max capacity: ' + maxT + ' ' + sc.product + '/h (' + nodes.length + '/' + nodes.length + ' steps)', readout };
   }
 
+  function draftingInfo(v) {
+    const dr = ET.drafting;
+    if (!dr || cfg.draftingOn === false) return { enabled: false, tier: null, md: 0, minMd: cfg.draftingMinMd ?? 500000 };
+    const minMd = cfg.draftingMinMd ?? 500000;
+    const mdId = v.idI('Manufacturing Data');
+    const md = mdId != null ? (v.st.items?.[mdId] ?? 0) : 0;
+    const keepFor = (t) => (t.frame === 'Wired Frame' ? Math.max(t.keep, cfg.draftingWiredKeep ?? 12) : t.keep);
+    const tier = md >= minMd ? (dr.tiers ?? []).find((t) => v.idR(t.recipe) != null && v.has(t.frame) > keepFor(t)) ?? null : null;
+    return { enabled: true, tier, md, minMd, dr };
+  }
+
+  function draftingStep(v, ctx, needCd) {
+    const info = draftingInfo(v);
+    if (!info.enabled) return null;
+    const { dr, tier, md, minMd } = info;
+    const dbB = v.idB(dr.building);
+    if (dbB == null) return null;
+    const tierRids = new Set((dr.tiers ?? []).map((t) => v.idR(t.recipe)).filter((id) => id != null));
+    const groups = v.groups.filter((g) => g.building === dbB && g.count > 0);
+    const m = ctx.mem?.('endgame');
+
+    if (!needCd || !tier) {
+      const active = groups.find((g) => !g.paused && (g.recipe == null || tierRids.has(g.recipe)));
+      if (active) {
+        return {
+          action: {
+            id: 'eg:draft:pause:' + active.id,
+            text: 'endgame: pause Drafting Bureau group ' + active.id + (!needCd ? ' (unlocks complete)' : md < minMd ? ' (MD below reserve)' : ' (frames at reserve)'),
+            steps: [{ msg: { type: 'SetPaused', group: active.id, paused: true }, until: (x) => !!x.groups.find((y) => y.id === active.id)?.paused }],
+          },
+        };
+      }
+      return null;
+    }
+
+    if (!v.unlocked(dr.building)) {
+      const t = v.N.techs.find((x) => x.building === dbB);
+      const preOk = !t?.requires || !!v.st.unlocked_buildings?.includes(t.requires);
+      const r = techStep(v, dr.building, dbB, t, t?.cost ?? 250, preOk);
+      return r.action ? r : null;
+    }
+
+    const rId = v.idR(tier.recipe), r = rId != null ? v.C.recipes[rId] : null;
+    if (!r) return null;
+    const bare = groups.find((g) => g.recipe == null);
+    if (bare) return { action: setRecipe(v, bare, r) };
+    const wrong = groups.find((g) => tierRids.has(g.recipe) && g.recipe !== r.id);
+    if (wrong) return { action: setRecipe(v, wrong, r) };
+    const paused = groups.find((g) => g.paused && g.recipe === r.id);
+    if (paused) {
+      const mw = (v.bld(dbB).draws?.power ?? 1) * paused.count, need = (ctx.floorCents ?? 0) + cp._billNeed(v, mw);
+      if (v.money < need) return { wait: 'Drafting Bureau: cash ' + usd(v.money) + ' < ' + usd(need) + ' to resume' };
+      return {
+        action: {
+          id: 'eg:draft:resume:' + paused.id,
+          text: 'endgame: resume Drafting Bureau group ' + paused.id + ' (' + tier.recipe + ')',
+          steps: [{ msg: { type: 'SetPaused', group: paused.id, paused: false }, until: (x) => !x.groups.find((y) => y.id === paused.id)?.paused }],
+        },
+      };
+    }
+
+    const maxB = cfg.draftingMaxBureaus ?? 2;
+    const have = groups.filter((g) => g.recipe === r.id).reduce((a, g) => a + g.count, 0);
+    if (have < maxB) {
+      if (m) m.set({ egDraft: true });
+      const b = buyStep(v, ctx, dr.building, r, dr.building + ' (' + tier.recipe + ') ' + (have + 1) + '/' + maxB);
+      if (b.action) return b;
+    }
+    return null;
+  }
+
+  function nextInfraTechStep(v, list, blockWait = false) {
+    let firstWait = null;
+    for (const name of list ?? []) {
+      if (v.unlocked(name)) continue;
+      const b = v.idB(name), t = b == null ? null : v.N.techs.find((x) => x.building === b);
+      const cost = t?.cost ?? (name === 'Refinery' ? cp._refineryCd : 0);
+      const preOk = !t?.requires || !!v.st.unlocked_buildings?.includes(t.requires);
+      const r = techStep(v, name, b, t, cost, preOk);
+      if (r.action) return r;
+      if (blockWait && !firstWait) firstWait = r;
+    }
+    return blockWait ? firstWait : null;
+  }
+
+  function ownPowerStep(v, ctx) {
+    const subMw = Object.values(v.st.subscriptions ?? {}).reduce((a, r) => a + (r?.power ?? 0), 0);
+    if (subMw < (cfg.ownPowerMinMw ?? 150) || !v.unlocked('Power Plant')) return null;
+    const plantB = v.idB('Power Plant'), plantR = v.C.recipes[v.idR('Burn Coal')];
+    const mineB = v.idB('Mine'), mineR = v.C.recipes[v.idR('Mine Coal')];
+    if (plantB == null || !plantR || mineB == null || !mineR) return null;
+    const plantRate = v.st.layouts?.[plantR.id]?.fx?.rate ?? 2;
+    const mwPerPlant = (plantR.generates?.power ?? 25) * plantRate;
+    const havePlants = groupsOn(v, plantB, plantR.id).reduce((a, g) => a + g.count, 0);
+    const wantPlants = Math.min(10, Math.floor(subMw / mwPerPlant));
+    if (havePlants >= wantPlants) return null;
+    const coalId = v.idI('Coal');
+    const coalPerRun = plantR.inputs?.find((i) => i.item === coalId)?.amount ?? 30;
+    const coalPerPlantH = (7200 / plantR.ticks) * coalPerRun * plantRate;
+    const coalPerMineH = (7200 / mineR.ticks) * (mineR.outputs?.[0]?.amount ?? 2) * (v.st.layouts?.[mineR.id]?.fx?.rate ?? 3);
+    const needMines = Math.ceil(((havePlants + 1) * coalPerPlantH) / coalPerMineH - 1e-9);
+    const rMine = buildStep(v, ctx, 'Mine', 'Mine Coal', needMines, { key: 'mineX3', label: 'x3 merge floor' });
+    if (rMine?.action) return rMine;
+    const rPlant = buildStep(v, ctx, 'Power Plant', 'Burn Coal', havePlants + 1, { key: 'powerX2', label: 'Power x2 floor' });
+    return rPlant?.action ? rPlant : null;
+  }
+
+  function lategameDecide(v, ctx, out, checklist) {
+    const goal = cfg.lategameGoal ?? 'supplyChain';
+    const drInfo = draftingInfo(v);
+    const hasFuel = v.running('Refinery', 'Refine Fuel') > 0 && v.has('Fuel') >= 150;
+    const courierMod = ctx.mods?.autoCourier;
+    const lategame = {
+      stage: out.lategameStage ?? (v.unlocked('Refinery') ? 'F' : 'E'),
+      goal,
+      drafting: !drInfo.enabled ? 'off' : drInfo.tier ? drInfo.tier.recipe : (drInfo.md < drInfo.minMd ? 'MD below reserve' : 'frames at reserve'),
+      courier: hasFuel ? (courierMod?.conf?.on ? 'autoCourier on' : 'Fuel ready: enable autoCourier') : 'waiting for Fuel',
+    };
+    const withLg = (res) => ({ ...res, readout: { ...(res.readout ?? {}), checklist, lategame } });
+
+    if (!v.unlocked('Refinery')) {
+      const b = v.idB('Refinery'), t = b == null ? null : v.N.techs.find((x) => x.building === b), cost = t?.cost ?? cp._refineryCd;
+      const preOk = !t?.requires || !!v.st.unlocked_buildings?.includes(t.requires);
+      if (b != null && v.research?.building !== b) out.cdNeed = { b, name: 'Refinery', cd: cost, prereqsMet: preOk, note: preOk ? '' : 'needs Oil Rig first' };
+      const ref = techStep(v, 'Refinery', b, t, cost, preOk);
+      if (ref.action) return withLg(ref);
+      for (const step of [
+        () => plantStep(v, ctx),
+        () => buildStep(v, ctx, 'Mine', 'Mine Copper Ore', MINES_PER_SMELTER * SMELTERS, { key: 'mineX3', label: 'x3 merge floor' }),
+        () => buildStep(v, ctx, 'Smelter', 'Draw Copper Wire', SMELTERS, { key: 'smeltX3', label: 'Smelt x3 floor' }),
+      ]) {
+        const r = step();
+        if (r) return withLg(r);
+      }
+      const dr = draftingStep(v, ctx, true);
+      if (dr) return withLg(dr);
+      if (!(drInfo.enabled && drInfo.md >= drInfo.minMd && v.unlocked(ET.drafting.building))) {
+        const g = gateStep(v, ctx);
+        if (g) return withLg(g);
+      }
+      return withLg(ref);
+    }
+
+    const resumeGate = gateStep(v, ctx, 'off');
+    if (resumeGate) return withLg(resumeGate);
+
+    const allTechNames = goal === 'allTech'
+      ? [...v.N.techs].sort((a, b) => (a.cost ?? 0) - (b.cost ?? 0)).map((t) => v.C.buildings[t.building]?.name).filter(Boolean)
+      : (ET.infraUnlocks ?? []);
+    const needCd = allTechNames.some((n) => !v.unlocked(n));
+
+    if (goal === 'supplyChain') {
+      if (!v.unlocked('Chemical Plant')) {
+        const rChem = nextInfraTechStep(v, ['Chemical Plant'], true);
+        if (rChem?.action) return withLg(rChem);
+        const rDraft = draftingStep(v, ctx, needCd);
+        if (rDraft) return withLg(rDraft);
+        return withLg(rChem ?? { wait: 'Chemical Plant: waiting' });
+      }
+      const rInfra = nextInfraTechStep(v, ET.infraUnlocks, false);
+      if (rInfra) return withLg(rInfra);
+      const rDraft = draftingStep(v, ctx, needCd);
+      if (rDraft) return withLg(rDraft);
+      return withLg(scaleDecide(v, ctx, out, checklist));
+    }
+
+    const rTech = nextInfraTechStep(v, allTechNames, false);
+    if (rTech) return withLg(rTech);
+
+    for (const p of ET.petrochem ?? []) {
+      if (!v.unlocked(p.b)) continue;
+      const r = buildStep(v, ctx, p.b, p.r, p.min, p.floor);
+      if (r) return withLg(r);
+    }
+
+    const rDraft = draftingStep(v, ctx, needCd);
+    if (rDraft) return withLg(rDraft);
+
+    const rPow = ownPowerStep(v, ctx);
+    if (rPow) return withLg(rPow);
+
+    if (goal === 'allTech' && needCd) {
+      const waitTech = nextInfraTechStep(v, allTechNames, true);
+      if (waitTech) return withLg(waitTech);
+    }
+    return withLg({ wait: 'Lategame (' + goal + ') steady: infrastructure and petrochem online' });
+  }
+
   function endgameDecide(v, ctx, out) {
     const checklist = TARGETS.map(([n, want]) => ({ item: n, have: Math.floor(v.has(n)), want, ok: v.has(n) >= want }));
     const finished = !!out.finished || (Array.isArray(out.E) && out.E.length > 0 && out.E.every((c) => c.ok));
@@ -528,6 +716,7 @@ export function registerEndgameDirector(cp, core) {
       return { ...(r ?? {}), wait: r?.wait ?? (r?.action ? undefined : 'end conditions E1-E5 not all true'), readout: { checklist } };
     }
     if (ET.powerGrid) return powerGridDecide(v, ctx, out, checklist);
+    if (ET.infraUnlocks) return lategameDecide(v, ctx, out, checklist);
     if (ET.scale) return scaleDecide(v, ctx, out, checklist);
     const b = v.idB('Refinery'), t = b == null ? null : v.N.techs.find((x) => x.building === b), cost = t?.cost ?? cp._refineryCd;
     const preOk = !t?.requires || !!v.st.unlocked_buildings?.includes(t.requires);
@@ -557,10 +746,11 @@ export function registerEndgameDirector(cp, core) {
 
   cp.addDirector({
     name: 'endgame', order: 90, always: true,
+    defaults: core.plans.copy(core.plans.current().core.directors.endgame.defaults ?? {}),
     context: egContext,
     decide: endgameDecide,
     whenOff: (v, ctx) => gateStep(v, ctx, 'off'),
-    duties: () => [{ duty: 'endgame: Assembly Plant, copper Mines, wire Smelter, stock gates, Refinery start (off unless cfg.dir_endgame)', owner: 'Core plan', done: cfg.dir_endgame === true }],
+    duties: () => [{ duty: 'endgame: Drafting Bureau, Refinery & infrastructure, petrochem, and supply chain scaling', owner: 'Core plan', done: cfg.dir_endgame === true }],
   });
-  cp._endgame = { endgameDecide, gateStep, egContext, CHAIN, MINES_PER_SMELTER, solveChain, maxTier, reclaimStep, scaleDecide, powerGridPlan, powerGridDecide };
+  cp._endgame = { endgameDecide, gateStep, egContext, CHAIN, MINES_PER_SMELTER, solveChain, maxTier, reclaimStep, scaleDecide, powerGridPlan, powerGridDecide, draftingStep, ownPowerStep, lategameDecide };
 }

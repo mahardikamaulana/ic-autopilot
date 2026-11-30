@@ -351,6 +351,11 @@ async function sync(cp, st, ctx) { for (let i = 0; i < 4; i++) { const a = act(d
     const cx2 = F.ctxOf({ retailOk: false, retailFail: true, retailFailPath: true });
     dec(cp, farms(), cx2);
     assert.strictEqual(cx2.ladderNeed, false, 'no CD need before a pass, CD Farm not loaded');
+    // Post-Refinery unlocked: ladder continues farming CD for Chemical Plant -> Power Plant -> Depot etc.
+    const postRef = stD();
+    postRef.unlocked_buildings.push(Bc('Oil Rig'), Bc('Refinery'));
+    const dPost = dec(cp, postRef, F.ctxOf({ retailOk: true, mods: { cdFarm: fakeFarm() } }));
+    assert.strictEqual(dPost.cdNeed.name, 'Chemical Plant');
     F.unload();
   });
 

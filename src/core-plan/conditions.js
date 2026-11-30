@@ -28,6 +28,10 @@ export function createConditions(core, cfg, DEFAULTS, PLAN, { directors, getCore
       return [v.acresOwned >= rule.lastAcre && v.freeAcres <= cfg.bufferAcres, (v.acresOwned < rule.lastAcre ? v.acresOwned + ' acres, rule closes at #' + rule.lastAcre : v.freeAcres > cfg.bufferAcres ? v.freeAcres + ' free acres, buffer ' + cfg.bufferAcres : 'rule closed, acres built') + tw];
     },
     cashInHand: (c, { v, ctx, rule }) => (rule ? e5Of(v, rule, ctx, c) : [false, 'land rule unavailable']),
+    charteredRegions: (c, { v }) => {
+      const n = 1 + [1, 2, 3].filter((r) => (v.st.charters?.[r] ?? 0) > 0).length;
+      return [n >= c.min, n + ' region(s) chartered (need ' + c.min + ')'];
+    },
   };
 
   function startConditions(v, ctx) {
@@ -269,7 +273,15 @@ export function createConditions(core, cfg, DEFAULTS, PLAN, { directors, getCore
     }
     const E = endConditions(v, rule, ctx);
     const out = { stage, S, E, rule, actions: [], waits: [], nextUnlock: null, finished: stage === 'D' && E.every((c) => c.ok), readouts: {} };
-    if (out.finished) out.stage = 'END';
+    if (out.finished) {
+      out.stage = 'END';
+      if (PLAN.lategame) {
+        const aLg = planView(v, ctx, rule);
+        out.L = (PLAN.lategame.conditions ?? []).map((c) => cond(c.id, ...core.plans.check(c, aLg)));
+        const l3 = out.L.find((c) => c.id === 'L3')?.ok;
+        out.lategameStage = l3 && (v.owned('Refinery') >= 1 || out.L.find((c) => c.id === 'L4')?.ok) ? 'G' : v.unlocked('Refinery') ? 'F' : 'E';
+      }
+    }
     if (!stage) {
       out.waits.push('stage: start conditions do not hold (' + S.filter((c) => c.ok === false).map((c) => c.id + ': ' + c.why).join('; ') + ')');
       return decideDirectors(v, ctx, out, true);

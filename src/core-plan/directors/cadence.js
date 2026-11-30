@@ -9,6 +9,7 @@ export function registerCadenceDirectors(cp, core) {
   const usd2 = (c) => '$' + (c / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const PC = core.plans.current().core, PD = PC.directors;
   const NEVER = PD.cadence.tables.never;
+  const LATEGAME_NEVER = PD.cadence.tables.lategameNever ?? [];
   const UNLOCKS = PC.unlocks;
   const TARGETS = PD.cadence.tables.targets;
 
@@ -17,7 +18,7 @@ export function registerCadenceDirectors(cp, core) {
   const unit = (d) => d.price / Math.max(1, d.amount);
   const stockOf = (v, i) => v.st.stock?.[REGION]?.[i] ?? v.st.items?.[i] ?? 0;
   const itemName = (v, i) => v.C.items[i]?.name ?? 'item ' + i;
-  const neverIds = (v) => new Set(NEVER.map((n) => v.idI(n)).filter((i) => i != null));
+  const neverIds = (v, out) => new Set((out?.finished || out?.stage === 'END' || v.unlocked('Refinery') ? [...NEVER, ...LATEGAME_NEVER] : NEVER).map((n) => v.idI(n)).filter((i) => i != null));
 
   function activeFills(v, ctx) {
     const t = tickOf(v, ctx), board = deals(ctx);
@@ -85,7 +86,7 @@ export function registerCadenceDirectors(cp, core) {
     if (farms > 0 && apOwnsSlot(ctx)) return { wait: 'Autopilot keeps the Cotton slot', readout: 'Autopilot keeps the Cotton slot (autoShipCotton)' };
     if (!deals(ctx).length) return { wait: 'market board not loaded (open the Market page once)' };
     const m = ctx.mem('slot'), rearm = cfg.slotRearmMinutes * 120, fills = slotFills(v, ctx);
-    const cotton = v.idI('Cotton'), never = neverIds(v), use = consumption(v);
+    const cotton = v.idI('Cotton'), never = neverIds(v, out), use = consumption(v);
     const expired = (f) => f.left != null && f.left <= 0;
     const ours = fills.filter((f) => f.mine), oursDone = (f) => !f.bid || expired(f) || f.left <= rearm;
     for (const f of ours.filter((x) => x.mine.mode === 'surplus' && !oursDone(x))) {
@@ -132,7 +133,7 @@ export function registerCadenceDirectors(cp, core) {
   }
 
   function sellPlan(v, ctx, out) {
-    const never = neverIds(v), cotton = v.idI('Cotton'), wood = v.idI('Wood');
+    const never = neverIds(v, out), cotton = v.idI('Cotton'), wood = v.idI('Wood');
     const use = consumption(v), rf = ctx.retail, t = tickOf(v, ctx);
     const filled = new Set(Object.keys(v.st.standing_fills ?? {}).map(Number));
     const jobs = ctx.sellJobs ?? [];
@@ -166,7 +167,7 @@ export function registerCadenceDirectors(cp, core) {
 
   function sellDecide(v, ctx, out) {
     const as = ctx.mods?.autoSell, mem = ctx.mem('sell'), mine = mem.get().mine ?? [];
-    const never = neverIds(v), use = consumption(v);
+    const never = neverIds(v, out), use = consumption(v);
     if (as && ctx.live) for (const j of (ctx.sellJobs ?? []).filter((x) => mine.includes(x.deal))) {
       if (never.has(j.item)) {
         return {

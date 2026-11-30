@@ -10,15 +10,28 @@ export function registerLabDirector(cp, core) {
   const freeModules = (v) => core.modules.freeModules(v.st);
   const groupLabel = (v, g) => 'group ' + g.id + ' (' + (g.name || v.bld(g.building).name) + ')';
 
-  function presetList(v, ctx = {}) {
+  function presetList(v, ctx = {}, out = null) {
     let al = null;
     try { al = ctx.retail?.goods ? cp._buildout?.alloc?.(v, ctx) ?? null : null; } catch { al = null; }
     const ph = (g) => (al?.alloc?.[g.id] ?? 0) * g.unit * g.blockH;
     const top = al ? ctx.retail.goods.filter((g) => ph(g) > 0).sort((a, b) => ph(b) - ph(a)) : [];
     const rich = (v.st.items?.[v.idI('Manufacturing Data')] ?? 0) > cp.cfg.mdRich && (v.st.items?.[v.idI('Research Data')] ?? 0) >= T.tier2Rd;
-    const rows = top.length ? [[top[0].name, 2], ['Planks', 0], ...top.slice(1).map((g) => [g.name, 2])] : PRESET;
+    let rows = top.length ? [[top[0].name, 2], ['Planks', 0], ...top.slice(1).map((g) => [g.name, 2])] : [...PRESET];
+    if (out?.finished === true && Array.isArray(T.lategamePreset)) {
+      const qMax = (itemName) => {
+        const id = v.idI(itemName);
+        if (id == null) return 0;
+        let m = 0;
+        for (const r of Object.values(v.st.recipes ?? {})) if (r.outputs?.[0]?.item === id) m = Math.max(m, r.quality ?? 0);
+        return m;
+      };
+      const allQ10 = ['Bookshelf', 'Table', 'Chair'].every((n) => qMax(n) >= 10);
+      const seen = new Set(rows.map(([n]) => n));
+      const extra = T.lategamePreset.filter(([n]) => !seen.has(n) && v.idI(n) != null);
+      rows = allQ10 ? [...extra, ...rows] : [...rows, ...extra];
+    }
     const list = rows.map(([n, focus]) => ({ product: v.idI(n), focus, tier: top.length && focus === 2 && rich ? 2 : 1 }));
-    return list.some((e) => e.product == null) ? null : Object.assign(list, { label: top.length ? 'allocator list' : 'Tier I list' });
+    return list.some((e) => e.product == null) ? null : Object.assign(list, { label: top.length ? 'allocator list' : out?.finished === true && T.lategamePreset ? 'Lategame list' : 'Tier I list' });
   }
   const listText = (v, list) => list.map((e) => v.C.items[e.product]?.name + (e.focus === 2 ? ' quality' : ' process') + (e.tier === 2 ? ' (Tier II)' : '')).join(', ');
   const sameList = (a, b) => Array.isArray(a) && a.length === b.length && a.every((e, i) => e && e.product === b[i].product && e.focus === b[i].focus && e.tier === b[i].tier);
@@ -43,12 +56,12 @@ export function registerLabDirector(cp, core) {
     return true;
   }
 
-  function presetStep(v, ctx, cfg) {
+  function presetStep(v, ctx, cfg, out = null) {
     const lr = ctx.mods?.labRunner;
     if (!cfg.labPreset) return { note: 'preset off (cfg.labPreset)', alert: lr && lr.running && lr.cfg?.dryRun && ctx.live ? 'ALERT: the Lab runner is a dry run while Core plan is live, the Lab sends nothing' : null };
     if (!lr) return { note: 'Lab runner not loaded' };
     if (v.owned('Manufacturing Lab') < 1) return { note: 'no Manufacturing Lab yet' };
-    const list = presetList(v, ctx);
+    const list = presetList(v, ctx, out);
     if (!list) return { note: 'preset off: an item of the Tier I list is missing from the catalog', alert: 'ALERT: Lab preset items not found by name' };
     const c = lr.cfg ?? {};
     if (lr.running && !c.dryRun) {
@@ -77,9 +90,10 @@ export function registerLabDirector(cp, core) {
     const lab = v.idB('Manufacturing Lab');
     if (lab == null) return { note: 'no Manufacturing Lab in the catalog' };
     const owned = v.owned('Manufacturing Lab');
-    if (owned < 1 || owned >= Math.min(cfg.labTarget, T.maxLabs)) return { note: owned + ' Manufacturing Lab' + (owned === 1 ? '' : 's') + ' (target ' + cfg.labTarget + ')' };
+    const wantTarget = stage === 'END' && cfg.labTargetLategame > cfg.labTarget ? cfg.labTargetLategame : cfg.labTarget;
+    if (owned < 1 || owned >= Math.min(wantTarget, T.maxLabs)) return { note: owned + ' Manufacturing Lab' + (owned === 1 ? '' : 's') + ' (target ' + wantTarget + ')' };
     const usd = cp._usd, bd = v.bld(lab), floor = ctx.floorCents ?? 0;
-    const free = v.freeAcres - cfg.bufferAcres, acres = Math.max(0, bd.acres - Math.max(0, free)), cap = Math.min(rule?.lastAcre ?? 0, ACRE_CAP);
+    const free = v.freeAcres - cfg.bufferAcres, acres = Math.max(0, bd.acres - Math.max(0, free)), cap = stage === 'END' ? ACRE_CAP : Math.min(rule?.lastAcre ?? 0, ACRE_CAP);
     if (acres && !['C', 'D', 'END'].includes(stage)) return { note: 'second Lab: no free acre above the ' + cfg.bufferAcres + '-acre buffer (stage ' + (stage ?? '-') + ' buys no land for it)' };
     if (acres && v.acresOwned + acres > cap) return { note: 'second Lab: land rule closed (' + Math.max(0, free) + ' free acre(s) above the ' + cfg.bufferAcres + '-acre buffer, needs ' + bd.acres + '; ' + (rule ? 'acre #' + (v.acresOwned + acres) + ' is past #' + cap : 'no land rule') + ')' };
     const per = (bd.build_items ?? []).find((i) => i.item === v.idI('Iron Frame'))?.amount ?? 0, keep = cp._ifNeed(v, null), frames = v.has('Iron Frame');
@@ -106,7 +120,12 @@ export function registerLabDirector(cp, core) {
       return (a.q > b.q && a.pl <= b.pl + eps) || (a.pl < b.pl - eps && a.q >= b.q);
     };
     const notes = [];
-    for (const g of v.groups.filter((x) => x.building === ws && x.count > 0 && !x.paused && furn.includes(x.recipe)).sort((a, b) => b.count - a.count)) {
+    const baseOf = (r) => Object.values(v.C.recipes).find((x) => x.building === r.building && x.inputs?.length && x.outputs?.[0]?.item === r.outputs?.[0]?.item);
+    const allGroups = Object.entries(v.st.groups ?? {}).map(([id, g]) => {
+      const pr = g.recipe != null && !v.C.recipes[g.recipe] ? v.st.recipes?.[g.recipe] : null, b = pr ? baseOf(pr) : null;
+      return { id: +id, ...g, ...(b ? { recipe: b.id, process: g.recipe } : {}) };
+    });
+    for (const g of allGroups.filter((x) => x.building === ws && x.count > 0 && !x.paused && furn.includes(x.recipe)).sort((a, b) => b.count - a.count)) {
       const curId = g.process ?? g.recipe, cur = recOf(curId);
       if (!cur) continue;
       const cands = Object.values(v.st.recipes ?? {}).filter((c) => c.id !== curId && better(c, cur)).sort((a, b) => (b.quality ?? 0) - (a.quality ?? 0) || per(a).pl - per(b).pl);
@@ -170,7 +189,7 @@ export function registerLabDirector(cp, core) {
       }
       readout.labGroup = labGroup ? groupLabel(v, labGroup) : inPool ? inPool + ' Lab in the pool, no group' : 'no Manufacturing Lab';
 
-      const p = presetStep(v, ctx, cfg);
+      const p = presetStep(v, ctx, cfg, out);
       readout.preset = p.note;
       if (p.alert) { readout.alert = p.alert; waits.push(p.alert); }
       if (p.action) actions.push(p.action);

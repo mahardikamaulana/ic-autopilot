@@ -27,9 +27,12 @@ const FIN = () => ({ finished: true, E: [] });
   let { cp } = F.load(['cp-lab', 'cp-cadence', 'cp-endgame']);
   let X = cp._endgame;
 
-  await t('endgame loads after cadence, off by default; with no E1-E5 it only waits', () => {
+  await t('endgame loads after cadence, on by default in Xeraphire; with no E1-E5 it only waits', () => {
     assert.ok(cp.directors().includes('endgame'));
-    assert.strictEqual(cp.cfg.dir_endgame, false);
+    assert.strictEqual(cp.cfg.dir_endgame, true);
+    const d0 = cp._decide(view(cp, plain()), F.ctxOf({ tick: T0 }));
+    assert.ok(d0.waits.some((w) => /^endgame: end conditions/.test(w)), d0.waits.join(' | '));
+    cp.importCfg({ dir_endgame: false });
     const d = cp._decide(view(cp, plain()), F.ctxOf({ tick: T0 }));
     assert.ok(d.waits.includes('endgame: off'), d.waits.join(' | '));
     assert.ok(!d.actions.some((a) => a.director === 'endgame'));
@@ -37,9 +40,6 @@ const FIN = () => ({ finished: true, E: [] });
     assert.ok(!r.action); assert.match(r.wait, /E1-E5 not all true/);
     assert.deepStrictEqual(r.readout.checklist.map((c) => c.item), ['Iron Frame', 'Wired Frame', 'Copper Wire', 'Copper Ore']);
     cp.importCfg({ dir_endgame: true });
-    const d2 = cp._decide(view(cp, plain()), F.ctxOf({ tick: T0 }));
-    assert.ok(d2.waits.some((w) => /^endgame: end conditions/.test(w)), d2.waits.join(' | '));
-    cp.importCfg({ dir_endgame: false });
   });
 
   await t('endgame (D6): Assembly Plant first, its gates (kit, cash, acres above the buffer), and the Refinery CD need from the start', () => {
@@ -198,7 +198,8 @@ const FIN = () => ({ finished: true, E: [] });
     assert.ok(!r.action, 'nothing is paused before E1-E5 hold, and 900 stays (its target is met)'); assert.match(r.wait, /E1-E5 not all true/);
     st.groups[902].paused = true; ctx.mem('endgame').set({ egMine: [900, 902] });
     st.stock[0][I('Copper Wire')] = 1e6;
-    // off (the default): through decide, the director resumes the gate's groups even at target, never one it did not pause
+    // with dir_endgame off: through decide, the director resumes the gate's groups even at target, never one it did not pause
+    cp.importCfg({ dir_endgame: false });
     assert.strictEqual(cp.cfg.dir_endgame, false);
     const seen = [];
     for (let i = 0; i < 4; i++) {
@@ -427,6 +428,66 @@ const FIN = () => ({ finished: true, E: [] });
       const rReclaim = pg._endgame.endgameDecide(view(pg, st), ctxSigned, FIN());
       assert.strictEqual(rReclaim.action?.steps[0].msg.type, 'UnassignBuildings', 'reclaims Grow Cotton at 360-acre cap once pool is empty');
       assert.strictEqual(rReclaim.action?.steps[0].msg.group, 960);
+    } finally { F.unload(); }
+  });
+
+  await t('xeraphire lategame: Drafting Bureau unlocks & runs with MD + surplus frames, pauses on MD/frame reserve', () => {
+    globalThis.localStorage = F.mem();
+    try {
+      const { cp: xp } = F.load(['cp-lab', 'cp-cadence', 'cp-endgame']);
+      const st = endCorp();
+      st.groups[900] = { building: B('Assembly Plant'), region: 0, count: 1, recipe: Rc('Assemble Wired Frame') };
+      st.groups[901] = { building: B('Mine'), region: 0, count: 5, recipe: Rc('Mine Copper Ore') };
+      st.groups[902] = { building: B('Smelter'), region: 0, count: 1, recipe: Rc('Draw Copper Wire') };
+      for (const r of ['Mine Copper Ore', 'Draw Copper Wire']) st.layouts[Rc(r)] = { fx: { rate: 3 } };
+      st.items[F.CD] = 10000;
+      st.items[I('Manufacturing Data')] = 100000; // below 500k reserve
+      st.stock[0][I('Copper Wire')] = 10;
+      st.stock[0][I('Wired Frame')] = 30;
+      const wLowMd = xp._endgame.endgameDecide(view(xp, st), F.ctxOf(), FIN());
+      assert.ok(!/StartTech|eg:buy:Drafting/.test(wLowMd.action?.id ?? ''), 'no Drafting Bureau unlock/build below MD reserve');
+      assert.strictEqual(wLowMd.readout.lategame.drafting, 'MD below reserve');
+
+      st.items[I('Manufacturing Data')] = 700000;
+      const rTech = xp._endgame.endgameDecide(view(xp, st), F.ctxOf(), FIN());
+      assert.strictEqual(rTech.action?.steps[0].msg.type, 'StartTech', 'unlocks Drafting Bureau when MD & frames ready');
+      assert.strictEqual(rTech.action?.steps[0].msg.building, B('Drafting Bureau'));
+
+      st.unlocked_buildings.push(B('Drafting Bureau'));
+      const rBuy = xp._endgame.endgameDecide(view(xp, st), F.ctxOf(), FIN());
+      assert.strictEqual(rBuy.action?.steps.find((s) => s.msg.type === 'BuyBuilding')?.msg.building, B('Drafting Bureau'));
+
+      st.groups[910] = { building: B('Drafting Bureau'), region: 0, count: 2, recipe: Rc('Draft Wired Plans') };
+      st.stock[0][I('Wired Frame')] = 12; // at reserve keep (12)
+      const rPause = xp._endgame.endgameDecide(view(xp, st), F.ctxOf(), FIN());
+      assert.strictEqual(rPause.action?.steps[0].msg.type, 'SetPaused');
+      assert.strictEqual(rPause.action?.steps[0].msg.paused, true);
+    } finally { F.unload(); }
+  });
+
+  await t('xeraphire lategame: supplyChain default scales Truck chain post-Refinery; maxCash and allTech modes work', () => {
+    globalThis.localStorage = F.mem();
+    try {
+      const { cp: xp } = F.load(['cp-lab', 'cp-cadence', 'cp-endgame']);
+      assert.strictEqual(xp.cfg.lategameGoal, 'supplyChain');
+      const st = endCorp();
+      st.unlocked_buildings = CAT.buildings.map((b) => b.id);
+      for (const it of CAT.items) st.stock[0][it.id] = 1e6;
+      const rScale = xp._endgame.endgameDecide(view(xp, st), F.ctxOf(), FIN());
+      assert.ok(rScale.readout.scale, 'supplyChain goal delegates to scaleDecide');
+      assert.strictEqual(rScale.readout.scale.product, 'Truck');
+
+      xp.importCfg({ lategameGoal: 'maxCash' });
+      const rCash = xp._endgame.endgameDecide(view(xp, st), F.ctxOf(), FIN());
+      assert.ok(!rCash.readout.scale, 'maxCash does not build Truck scale chain');
+      assert.strictEqual(rCash.readout.lategame.goal, 'maxCash');
+      assert.strictEqual(rCash.action?.steps.find((s) => s.msg.type === 'EditLayout')?.msg.recipe, Rc('Pump Crude Oil'));
+
+      xp.importCfg({ lategameGoal: 'allTech' });
+      st.unlocked_buildings = st.unlocked_buildings.filter((id) => id !== B('Well'));
+      const rTech = xp._endgame.endgameDecide(view(xp, st), F.ctxOf(), FIN());
+      assert.strictEqual(rTech.action?.steps[0].msg.type, 'StartTech');
+      assert.strictEqual(rTech.action?.steps[0].msg.building, B('Well'));
     } finally { F.unload(); }
   });
 

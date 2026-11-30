@@ -1932,6 +1932,10 @@ const loadUt = () => { fresh(); globalThis.autoUtil?._unload?.(); globalThis.aut
     assert.strictEqual(P.get('gone'), x, 'an unknown id is the first preset');
     assert.deepStrictEqual(x.core.stages.map((st) => st.id), ['A', 'B', 'C', 'D']);
     assert.deepStrictEqual(x.core.end.map((e) => e.id), ['E1', 'E2', 'E3', 'E4', 'E5']);
+    assert.deepStrictEqual(x.core.lategame.stages.map((st) => st.id), ['E', 'F', 'G']);
+    assert.deepStrictEqual(x.core.lategame.conditions.map((c) => c.id), ['L1', 'L2', 'L3', 'L4']);
+    assert.strictEqual(x.core.directors.endgame.on, true);
+    assert.strictEqual(x.core.directors.endgame.defaults.lategameGoal, 'supplyChain');
     const c = P.copy({ n: 1, l: [2] });
     assert.ok(c.l !== P.copy(c).l, 'copy copies arrays');
   });

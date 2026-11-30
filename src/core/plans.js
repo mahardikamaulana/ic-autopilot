@@ -24,9 +24,15 @@ export function checkCond(c, a) {
 }
 export const testCond = (c, a) => checkCond(c, a)[0];
 
+const XERAPHIRE_LATEGAME_NEVER = [
+  'Bauxite', 'Aluminum Sheet', 'Light Frame', 'Machine Frame', 'Automated Frame', 'Steel Sheet', 'Crude Oil', 'Fuel', 'Rubber', 'Plastic',
+  'Lithium', 'Lubricant', 'Paint', 'Bolt', 'Gear', 'Belt', 'Chain', 'Battery', 'Tire', 'Combustion Engine', 'Truck',
+  'Silicon', 'Microchip', 'Circuit Board', 'Processor', 'Display', 'Server',
+];
+
 export const XERAPHIRE = {
   id: 'xeraphire', label: 'Xeraphire Plan',
-  desc: 'Early game (Phases 1-5, this module), then the core game (Stages A-D, Core plan) up to the endgame gate, in one run.',
+  desc: 'Early game (Phases 1-5), core game (Stages A-D), and lategame (Stages E-G): auto multi-region expansion, Drafting Bureau CD acceleration, Refinery & infrastructure, and Truck supply chain scaling.',
   courier: 'balanced',
   transfers: {
     priority: 'fuelFirst',
@@ -203,6 +209,19 @@ export const XERAPHIRE = {
     land: { stages: ['A', 'B'], cdBlock: 'A', buildoutBlock: 'B' },
     maxShelves: 4,
     reserve: { stages: ['D', 'END'], items: ['Wooden Frame', 'Planks'] },
+    lategame: {
+      stages: [
+        { id: 'E', name: 'Multi-region & Refinery prep' },
+        { id: 'F', name: 'Refinery & infrastructure' },
+        { id: 'G', name: 'Lategame supply chain' },
+      ],
+      conditions: [
+        { id: 'L1', name: 'multi-region chartered', type: 'charteredRegions', min: 2 },
+        { id: 'L2', name: 'Drafting Bureau active', type: 'owned', of: ['Drafting Bureau'], min: 1 },
+        { id: 'L3', name: 'Refinery & Chemical Plant unlocked', type: 'unlocked', of: ['Refinery', 'Chemical Plant'] },
+        { id: 'L4', name: 'lategame infrastructure ready', type: 'unlocked', of: ['Refinery', 'Chemical Plant', 'Power Plant', 'Depot'] },
+      ],
+    },
     directors: {
       resume: { order: 10, defaults: { resumeGraceMin: 2 } },
       utilities: { order: 12 },
@@ -277,7 +296,9 @@ export const XERAPHIRE = {
         order: 47,
         defaults: {
           expand: 'ask',
+          expandAfterGate: 'auto',
           expandPaybackH: 24,
+          expandLategamePaybackH: 48,
           expandBillHours: 3,
           expandMarginPct: 25,
           expandPlanksH: 1,
@@ -291,12 +312,14 @@ export const XERAPHIRE = {
       lab: {
         order: 55,
         defaults: { labPreset: true, labGroup: true, labTarget: 2,
+          labTargetLategame: 4,
           mdRich: 1000000,
           labAdopt: true },
         tables: {
           furniture: ['Make Bookshelf', 'Make Table', 'Make Chair', 'Make Bench'],
           preset: [['Bookshelf', 2], ['Planks', 0], ['Table', 2], ['Chair', 2]],
-          maxLabs: 2,
+          lategamePreset: [['Bookshelf', 2], ['Table', 2], ['Chair', 2], ['Planks', 0], ['Wood', 0], ['Fuel', 0]],
+          maxLabs: 4,
           tier2Rd: 5,
         },
       },
@@ -307,7 +330,11 @@ export const XERAPHIRE = {
           ladderPaceD: 'fast',
           ladderSpareAcres: 0,
         },
-        tables: { bankFor: 'Retail Store', after: ['Oil Rig', 'Refinery'], batchType: 'farm' },
+        tables: {
+          bankFor: 'Retail Store',
+          after: ['Oil Rig', 'Refinery', 'Chemical Plant', 'Power Plant', 'Battery Bank', 'Substation', 'Depot', 'Chip Fab', 'Data Center', 'Office'],
+          batchType: 'farm',
+        },
       },
       slot: { order: 70, defaults: { dir_slot: true, slotLotMin: 150000, slotMinMinutes: 60, slotRearmMinutes: 15 } },
       sell: { order: 75, defaults: { dir_sell: true, sellKeepHours: 48, sellKitBuilds: 3, sellSaturatedHours: 24, sellCooldownMinutes: 60 } },
@@ -316,11 +343,21 @@ export const XERAPHIRE = {
         defaults: { dir_cadence: true, shelfHours: 1, kitWaveBuilds: 3 },
         tables: {
           never: ['Wood', 'Planks', 'Iron Sheet', 'Concrete', 'Glass', 'Bookshelf', 'Table', 'Chair', 'Bench', 'Wooden Frame', 'Iron Frame', 'Copper Wire', 'Wired Frame'],
+          lategameNever: [...XERAPHIRE_LATEGAME_NEVER],
           targets: [['Iron Frame', 80], ['Wired Frame', 12], ['Copper Wire', 200], ['Copper Ore', 2000]],
         },
       },
       endgame: {
-        order: 90, on: false,
+        order: 90, on: true,
+        defaults: {
+          lategameGoal: 'supplyChain',
+          draftingOn: true,
+          draftingMaxBureaus: 2,
+          draftingMinMd: 500000,
+          draftingWiredKeep: 12,
+          ownPowerMinMw: 150,
+          supplyChainRegion: 0,
+        },
         tables: {
           minesPerSmelter: 5, smelters: 1,
           chain: [
@@ -328,6 +365,38 @@ export const XERAPHIRE = {
             { b: 'Smelter', r: 'Draw Copper Wire', feeds: ['Copper Wire', 'Wired Frame'] },
             { b: 'Mine', r: 'Mine Copper Ore', feeds: ['Copper Ore', 'Copper Wire', 'Wired Frame'] },
           ],
+          drafting: {
+            building: 'Drafting Bureau',
+            tiers: [
+              { recipe: 'Draft Machine Plans', frame: 'Machine Frame', keep: 4, mdCost: 8000 },
+              { recipe: 'Draft Light Plans', frame: 'Light Frame', keep: 4, mdCost: 3600 },
+              { recipe: 'Draft Wired Plans', frame: 'Wired Frame', keep: 12, mdCost: 1500 },
+            ],
+          },
+          infraUnlocks: ['Drafting Bureau', 'Refinery', 'Chemical Plant', 'Power Plant', 'Battery Bank', 'Substation', 'Depot', 'Chip Fab', 'Data Center', 'Office'],
+          petrochem: [
+            { b: 'Oil Rig', r: 'Pump Crude Oil', min: 2, floor: { key: 'mineX3', label: 'x3 merge floor', rate: 3 } },
+            { b: 'Refinery', r: 'Refine Fuel', min: 1 },
+            { b: 'Refinery', r: 'Crack Plastic', min: 1 },
+            { b: 'Refinery', r: 'Refine Rubber', min: 1 },
+          ],
+          scale: {
+            product: 'Truck',
+            recipe: 'Assemble Truck',
+            unlocks: ['Chemical Plant', 'Refinery'],
+            floors: {
+              'Lumber Camp': { key: 'mineX3', label: 'x3 merge floor', rate: 3 },
+              Mine: { key: 'mineX3', label: 'x3 merge floor', rate: 3 },
+              Quarry: { key: 'mineX3', label: 'x3 merge floor', rate: 3 },
+              'Oil Rig': { key: 'mineX3', label: 'x3 merge floor', rate: 3 },
+              Sawmill: { key: 'sawX2', label: 'Saw x2 floor', rate: 2 },
+              Smelter: { key: 'smeltX3', label: 'Smelt x3 floor', rate: 3 },
+              Kiln: { key: 'kilnX3', label: 'Kiln x3 floor', rate: 3 },
+              'Assemble Wooden Frame': { key: 'workshopV1', label: 'Frame Timber x5 floor', rate: 5 },
+              'Assemble Iron Frame': { key: 'rivetX3', label: 'Rivet x3 floor', rate: 3 },
+            },
+            reclaimRecipes: ['Make Bench', 'Make Chair', 'Make Table', 'Make Bookshelf', 'Grow Cotton', 'Mine Gold Ore'],
+          },
         },
       },
     },
@@ -391,8 +460,23 @@ export const TRUCK_CHAIN = {
     landRule: { ...XERAPHIRE.core.landRule, later: XERAPHIRE.core.landRule.later.map((x) => [...x]) },
     land: { ...XERAPHIRE.core.land },
     reserve: { stages: [...XERAPHIRE.core.reserve.stages], items: [...XERAPHIRE.core.reserve.items] },
+    lategame: null,
     directors: {
       ...XERAPHIRE.core.directors,
+      expand: {
+        ...XERAPHIRE.core.directors.expand,
+        defaults: { ...XERAPHIRE.core.directors.expand.defaults, expandAfterGate: 'off' },
+      },
+      lab: {
+        ...XERAPHIRE.core.directors.lab,
+        defaults: { ...XERAPHIRE.core.directors.lab.defaults, labTargetLategame: 2 },
+        tables: { ...XERAPHIRE.core.directors.lab.tables, maxLabs: 2, lategamePreset: null },
+      },
+      ladder: {
+        ...XERAPHIRE.core.directors.ladder,
+        defaults: { ...XERAPHIRE.core.directors.ladder.defaults },
+        tables: { bankFor: 'Retail Store', after: ['Oil Rig', 'Refinery'], batchType: 'farm' },
+      },
       cadence: {
         order: 80,
         defaults: { ...XERAPHIRE.core.directors.cadence.defaults },
@@ -528,6 +612,7 @@ export const POWER_GRID = {
     landRule: { ...XERAPHIRE.core.landRule, later: [] },
     land: { stages: [], cdBlock: null, buildoutBlock: null },
     reserve: { stages: ['D', 'END'], items: ['Wooden Frame', 'Planks', 'Coal', 'Concrete'] },
+    lategame: null,
     directors: {
       ...XERAPHIRE.core.directors,
       buildout: { ...XERAPHIRE.core.directors.buildout, on: false },

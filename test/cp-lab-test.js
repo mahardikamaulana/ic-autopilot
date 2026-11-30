@@ -484,5 +484,23 @@ function fakeLab({ running = true, dryRun = true, mode = 'process', list = [], s
     F.unload();
   });
 
+  await t('lategame Lab: adopts improved furniture recipe in expanded region (region 1) and raises target to labTargetLategame in END', () => {
+    const { cp } = F.load(['cp-lab']);
+    const { st } = withProcesses([{ name: 'Table Process #2 · Quality +2', quality: 2 }]);
+    const pid = 2147483648;
+    st.groups[12].region = 1; // Industrial Basin Workshop
+    st.layouts[pid] = { cells: st.layouts[F.board.catalog.recipes.find((r) => r.name === 'Make Table').id].cells, fx: { rate: 5 } };
+    const ad = cp._lab.adoptStep(cp._view(st, F.board.catalog, []), F.ctxOf());
+    assert.strictEqual(ad.action?.steps[0].msg.type, 'SetRecipe');
+    assert.strictEqual(ad.action?.steps[0].msg.group, 12);
+
+    st.groups[90] = { building: B('Manufacturing Lab'), region: 0, count: 2, recipe: null };
+    const bD = cp._lab.labBuy(cp._view(st, F.board.catalog, []), F.ctxOf(), cp.cfg, { lastAcre: 360 }, 'D');
+    assert.match(bD.note, /target 2/);
+    const bEnd = cp._lab.labBuy(cp._view(st, F.board.catalog, []), F.ctxOf(), cp.cfg, { lastAcre: 360 }, 'END');
+    assert.ok(bEnd.want, 'END raises Lab target to 4: ' + bEnd.note);
+    F.unload();
+  });
+
   F.done();
 })();

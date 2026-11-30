@@ -86,8 +86,8 @@ export function registerExpandDirector(cp, core) {
     return { r, level: rg.level, adopt: true, landTo, total: { ws, camps: on('camps', ch.wood.id), saws, stores: 1 }, ws: {}, ship: {}, storeShip, cost, dph, payback, mw, newMW: Math.max(0, mw - (v.st.subscriptions?.[r]?.power ?? 0)), line };
   }
 
-  function gate(v, ctx, o) {
-    if (o.payback > cfg.expandPaybackH) return { why: o.line + ' > ' + cfg.expandPaybackH + ' h', offer: o };
+  function gate(v, ctx, o, maxPaybackH = cfg.expandPaybackH) {
+    if (o.payback > maxPaybackH) return { why: o.line + ' > ' + maxPaybackH + ' h', offer: o };
     const all = shortOf(v, ctx, o);
     /** @type {string[] & { items?: Record<string, number> }} */
     const short = all.filter((s, k) => !feedPick(v, all.items, +Object.keys(all.items)[k]));
@@ -99,10 +99,10 @@ export function registerExpandDirector(cp, core) {
     return { ok: true, offer: o };
   }
 
-  function trigger(v, ctx, opened = {}) {
+  function trigger(v, ctx, opened = {}, maxPaybackH = cfg.expandPaybackH) {
     for (let r = 1; r < NAMES.length; r++) {
       if (opened[r] || !(v.st.charters?.[r] > 0)) continue;
-      const a = adoptFor(v, ctx, r), g = a?.adopt ? gate(v, ctx, a) : null;
+      const a = adoptFor(v, ctx, r), g = a?.adopt ? gate(v, ctx, a, maxPaybackH) : null;
       if (g?.ok || g?.short) return g;
     }
     let al = null;
@@ -127,7 +127,7 @@ export function registerExpandDirector(cp, core) {
       const h = v.acresOwned + o.acres <= CAP[0] ? P.landCost(P.firstAcre(0), v.landBought, o.acres) : Infinity;
       if (h <= o.charter + o.land + o.fee) return { why: 'Heartland has ' + v.acresOwned + ' of ' + CAP[0] + ' acres: its next ' + o.acres + ' cost ' + usd(h) + ', less than ' + o.line.split(':')[0] + "'s " + usd(o.charter + o.land + o.fee) + ' (charter, land, courier): buildout grows it first', offer: o };
     }
-    return gate(v, ctx, o);
+    return gate(v, ctx, o, maxPaybackH);
   }
 
   function act(ctx, run, key, text, msg, cond, o = {}) {
@@ -210,6 +210,20 @@ export function registerExpandDirector(cp, core) {
       const n = capA - rg.landBought, c = P.landCost(P.firstAcre(r), rg.landBought, n);
       return cash(c, n + ' acres') ?? act(ctx, run, 'land:' + capA, 'buy ' + n + ' acres (' + usd(c) + ')', { type: 'BuyLand', amount: n, region: r }, (x) => (x.st.land_bought?.[r] ?? 0) >= capA, { hold: true });
     }
+    const floorSpecs = [
+      [ch.wood, 'mineX3', 'x3 merge floor'],
+      [ch.saw, 'sawX2', 'Saw x2 floor'],
+      ...Object.keys(run.ws).map((rid) => [v.C.recipes[+rid], 'workshopV1', 'Workshop v1 floor (x5)']),
+    ];
+    for (const [rc, key, label] of floorSpecs) {
+      if (!rc || v.st.layouts?.[rc.id]) continue;
+      const obj = cp._floorObj?.(key);
+      if (obj && cp._floorAction) {
+        const fa = cp._floorAction(ctx, 'expand', rc.id, rc, obj, 'expand ' + NAMES[r] + ': the server did not apply the ' + label + ' to ' + rc.name,
+          { id: 'expand:floor:' + rc.id, text: 'expand ' + NAMES[r] + ': apply ' + label + ' to ' + rc.name });
+        if (fa.action) return fa;
+      }
+    }
     const T = run.total;
     if (!['ws', 'camps', 'saws'].every((k) => rg.owned(ch.b[k]) >= T[k])) {
       const s = shipStep(v, ctx, run, rg, run.ship, 'shipped', keep);
@@ -252,11 +266,14 @@ export function registerExpandDirector(cp, core) {
 
   const startRun = (o, now) => ({ r: o.r, level: o.level, landTo: o.landTo, adopt: o.adopt, total: o.total, ws: o.ws, ship: o.ship, storeShip: o.storeShip, mw: o.mw, dph: o.dph, cost: o.cost, line: o.line, at: now, shipped: {}, storeShipped: {}, tries: {} });
 
-  function decide(v, ctx) {
+  function decide(v, ctx, out) {
     const m = mem(ctx);
     if (!m) return { wait: 'no director memory' };
-    const mm = m.get(), now = ctx.now ?? Date.now(), mode = cfg.expand;
-    const readout = { mode, regions: Object.entries(mm.regions ?? {}).map(([r, x]) => NAMES[r] + ' level ' + x.level + (x.cancelled ? ' (run cancelled: an offer can finish it)' : ', modelled +' + usd(x.dph * 100) + '/h')) };
+    const mm = m.get(), now = ctx.now ?? Date.now();
+    const autoAfter = cfg.expand === 'ask' && out?.finished === true && cfg.expandAfterGate === 'auto';
+    const mode = autoAfter ? 'auto' : cfg.expand;
+    const maxPaybackH = out?.finished === true && cfg.expandLategamePaybackH > cfg.expandPaybackH ? cfg.expandLategamePaybackH : cfg.expandPaybackH;
+    const readout = { mode: autoAfter ? 'auto (after E1-E5)' : mode, regions: Object.entries(mm.regions ?? {}).map(([r, x]) => NAMES[r] + ' level ' + x.level + (x.cancelled ? ' (run cancelled: an offer can finish it)' : ', modelled +' + usd(x.dph * 100) + '/h')) };
     if (mm.fed?.length) { readout.fed = mm.fed.map((f) => 'group ' + f.group + ' paused for ' + (v.C.items[f.item]?.name ?? f.item)); const fr = feedResume(v, ctx, mm, now); if (fr) return { ...fr, readout }; }
     if (mm.run) {
       readout.run = mm.run.line;
@@ -286,7 +303,7 @@ export function registerExpandDirector(cp, core) {
       const a = adoptFor(v, ctx, r);
       if (a?.has) { const h = mem(ctx); h.set({ regions: { ...h.get().regions, [r]: { level: a.level, at: now, dph: a.dph, adopted: true } } }); readout.regions.push(NAMES[r] + ' level ' + a.level + ': adopted'); }
     }
-    const t = trigger(v, ctx, mem(ctx).get().regions ?? {});
+    const t = trigger(v, ctx, mem(ctx).get().regions ?? {}, maxPaybackH);
     readout.offer = t.offer?.line ?? null;
     const go = mode === 'ask' ? mm.go ?? null : null;
     if (!t.ok) {

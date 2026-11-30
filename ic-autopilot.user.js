@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         IC Autopilot
 // @namespace    idlecorp-toolkit
-// @version      3.0.7
+// @version      3.0.8
 // @author       XPARAD0X
 // @description  Early-game Autopilot, CD Farm (Construction Data by building and demolishing buildings; Auto picks the cheapest source itself), Lab runner (keeps the Manufacturing Labs researching), Auto ship (an "Auto ship" button on every distributor bid), Auto utilities (an "Auto" switch that keeps the power and water subscriptions at what the groups need), Core plan, Keep online (keeps the socket alive while the tab is hidden), Module watch (alerts when a listed module matches a saved filter; never buys) and Auto modules (arranges the modules over the group sockets for the most value) for IdleCorp, each with a panel, menu or switch in the game UI. Everything runs live by default.
 // @homepageURL  https://github.com/mahardikamaulana/ic-autopilot
@@ -1017,10 +1017,39 @@
     return f(c, a);
   }
   var testCond = (c, a) => checkCond(c, a)[0];
+  var XERAPHIRE_LATEGAME_NEVER = [
+    "Bauxite",
+    "Aluminum Sheet",
+    "Light Frame",
+    "Machine Frame",
+    "Automated Frame",
+    "Steel Sheet",
+    "Crude Oil",
+    "Fuel",
+    "Rubber",
+    "Plastic",
+    "Lithium",
+    "Lubricant",
+    "Paint",
+    "Bolt",
+    "Gear",
+    "Belt",
+    "Chain",
+    "Battery",
+    "Tire",
+    "Combustion Engine",
+    "Truck",
+    "Silicon",
+    "Microchip",
+    "Circuit Board",
+    "Processor",
+    "Display",
+    "Server"
+  ];
   var XERAPHIRE = {
     id: "xeraphire",
     label: "Xeraphire Plan",
-    desc: "Early game (Phases 1-5, this module), then the core game (Stages A-D, Core plan) up to the endgame gate, in one run.",
+    desc: "Early game (Phases 1-5), core game (Stages A-D), and lategame (Stages E-G): auto multi-region expansion, Drafting Bureau CD acceleration, Refinery & infrastructure, and Truck supply chain scaling.",
     courier: "balanced",
     transfers: {
       priority: "fuelFirst",
@@ -1243,6 +1272,19 @@
       land: { stages: ["A", "B"], cdBlock: "A", buildoutBlock: "B" },
       maxShelves: 4,
       reserve: { stages: ["D", "END"], items: ["Wooden Frame", "Planks"] },
+      lategame: {
+        stages: [
+          { id: "E", name: "Multi-region & Refinery prep" },
+          { id: "F", name: "Refinery & infrastructure" },
+          { id: "G", name: "Lategame supply chain" }
+        ],
+        conditions: [
+          { id: "L1", name: "multi-region chartered", type: "charteredRegions", min: 2 },
+          { id: "L2", name: "Drafting Bureau active", type: "owned", of: ["Drafting Bureau"], min: 1 },
+          { id: "L3", name: "Refinery & Chemical Plant unlocked", type: "unlocked", of: ["Refinery", "Chemical Plant"] },
+          { id: "L4", name: "lategame infrastructure ready", type: "unlocked", of: ["Refinery", "Chemical Plant", "Power Plant", "Depot"] }
+        ]
+      },
       directors: {
         resume: { order: 10, defaults: { resumeGraceMin: 2 } },
         utilities: { order: 12 },
@@ -1327,7 +1369,9 @@
           order: 47,
           defaults: {
             expand: "ask",
+            expandAfterGate: "auto",
             expandPaybackH: 24,
+            expandLategamePaybackH: 48,
             expandBillHours: 3,
             expandMarginPct: 25,
             expandPlanksH: 1,
@@ -1344,13 +1388,15 @@
             labPreset: true,
             labGroup: true,
             labTarget: 2,
+            labTargetLategame: 4,
             mdRich: 1e6,
             labAdopt: true
           },
           tables: {
             furniture: ["Make Bookshelf", "Make Table", "Make Chair", "Make Bench"],
             preset: [["Bookshelf", 2], ["Planks", 0], ["Table", 2], ["Chair", 2]],
-            maxLabs: 2,
+            lategamePreset: [["Bookshelf", 2], ["Table", 2], ["Chair", 2], ["Planks", 0], ["Wood", 0], ["Fuel", 0]],
+            maxLabs: 4,
             tier2Rd: 5
           }
         },
@@ -1361,7 +1407,11 @@
             ladderPaceD: "fast",
             ladderSpareAcres: 0
           },
-          tables: { bankFor: "Retail Store", after: ["Oil Rig", "Refinery"], batchType: "farm" }
+          tables: {
+            bankFor: "Retail Store",
+            after: ["Oil Rig", "Refinery", "Chemical Plant", "Power Plant", "Battery Bank", "Substation", "Depot", "Chip Fab", "Data Center", "Office"],
+            batchType: "farm"
+          }
         },
         slot: { order: 70, defaults: { dir_slot: true, slotLotMin: 150000, slotMinMinutes: 60, slotRearmMinutes: 15 } },
         sell: { order: 75, defaults: { dir_sell: true, sellKeepHours: 48, sellKitBuilds: 3, sellSaturatedHours: 24, sellCooldownMinutes: 60 } },
@@ -1370,12 +1420,22 @@
           defaults: { dir_cadence: true, shelfHours: 1, kitWaveBuilds: 3 },
           tables: {
             never: ["Wood", "Planks", "Iron Sheet", "Concrete", "Glass", "Bookshelf", "Table", "Chair", "Bench", "Wooden Frame", "Iron Frame", "Copper Wire", "Wired Frame"],
+            lategameNever: [...XERAPHIRE_LATEGAME_NEVER],
             targets: [["Iron Frame", 80], ["Wired Frame", 12], ["Copper Wire", 200], ["Copper Ore", 2000]]
           }
         },
         endgame: {
           order: 90,
-          on: false,
+          on: true,
+          defaults: {
+            lategameGoal: "supplyChain",
+            draftingOn: true,
+            draftingMaxBureaus: 2,
+            draftingMinMd: 500000,
+            draftingWiredKeep: 12,
+            ownPowerMinMw: 150,
+            supplyChainRegion: 0
+          },
           tables: {
             minesPerSmelter: 5,
             smelters: 1,
@@ -1383,7 +1443,39 @@
               { b: "Assembly Plant", r: "Assemble Wired Frame", feeds: ["Wired Frame"] },
               { b: "Smelter", r: "Draw Copper Wire", feeds: ["Copper Wire", "Wired Frame"] },
               { b: "Mine", r: "Mine Copper Ore", feeds: ["Copper Ore", "Copper Wire", "Wired Frame"] }
-            ]
+            ],
+            drafting: {
+              building: "Drafting Bureau",
+              tiers: [
+                { recipe: "Draft Machine Plans", frame: "Machine Frame", keep: 4, mdCost: 8000 },
+                { recipe: "Draft Light Plans", frame: "Light Frame", keep: 4, mdCost: 3600 },
+                { recipe: "Draft Wired Plans", frame: "Wired Frame", keep: 12, mdCost: 1500 }
+              ]
+            },
+            infraUnlocks: ["Drafting Bureau", "Refinery", "Chemical Plant", "Power Plant", "Battery Bank", "Substation", "Depot", "Chip Fab", "Data Center", "Office"],
+            petrochem: [
+              { b: "Oil Rig", r: "Pump Crude Oil", min: 2, floor: { key: "mineX3", label: "x3 merge floor", rate: 3 } },
+              { b: "Refinery", r: "Refine Fuel", min: 1 },
+              { b: "Refinery", r: "Crack Plastic", min: 1 },
+              { b: "Refinery", r: "Refine Rubber", min: 1 }
+            ],
+            scale: {
+              product: "Truck",
+              recipe: "Assemble Truck",
+              unlocks: ["Chemical Plant", "Refinery"],
+              floors: {
+                "Lumber Camp": { key: "mineX3", label: "x3 merge floor", rate: 3 },
+                Mine: { key: "mineX3", label: "x3 merge floor", rate: 3 },
+                Quarry: { key: "mineX3", label: "x3 merge floor", rate: 3 },
+                "Oil Rig": { key: "mineX3", label: "x3 merge floor", rate: 3 },
+                Sawmill: { key: "sawX2", label: "Saw x2 floor", rate: 2 },
+                Smelter: { key: "smeltX3", label: "Smelt x3 floor", rate: 3 },
+                Kiln: { key: "kilnX3", label: "Kiln x3 floor", rate: 3 },
+                "Assemble Wooden Frame": { key: "workshopV1", label: "Frame Timber x5 floor", rate: 5 },
+                "Assemble Iron Frame": { key: "rivetX3", label: "Rivet x3 floor", rate: 3 }
+              },
+              reclaimRecipes: ["Make Bench", "Make Chair", "Make Table", "Make Bookshelf", "Grow Cotton", "Mine Gold Ore"]
+            }
           }
         }
       }
@@ -1474,8 +1566,23 @@
       landRule: { ...XERAPHIRE.core.landRule, later: XERAPHIRE.core.landRule.later.map((x) => [...x]) },
       land: { ...XERAPHIRE.core.land },
       reserve: { stages: [...XERAPHIRE.core.reserve.stages], items: [...XERAPHIRE.core.reserve.items] },
+      lategame: null,
       directors: {
         ...XERAPHIRE.core.directors,
+        expand: {
+          ...XERAPHIRE.core.directors.expand,
+          defaults: { ...XERAPHIRE.core.directors.expand.defaults, expandAfterGate: "off" }
+        },
+        lab: {
+          ...XERAPHIRE.core.directors.lab,
+          defaults: { ...XERAPHIRE.core.directors.lab.defaults, labTargetLategame: 2 },
+          tables: { ...XERAPHIRE.core.directors.lab.tables, maxLabs: 2, lategamePreset: null }
+        },
+        ladder: {
+          ...XERAPHIRE.core.directors.ladder,
+          defaults: { ...XERAPHIRE.core.directors.ladder.defaults },
+          tables: { bankFor: "Retail Store", after: ["Oil Rig", "Refinery"], batchType: "farm" }
+        },
         cadence: {
           order: 80,
           defaults: { ...XERAPHIRE.core.directors.cadence.defaults },
@@ -1625,6 +1732,7 @@
       landRule: { ...XERAPHIRE.core.landRule, later: [] },
       land: { stages: [], cdBlock: null, buildoutBlock: null },
       reserve: { stages: ["D", "END"], items: ["Wooden Frame", "Planks", "Coal", "Concrete"] },
+      lategame: null,
       directors: {
         ...XERAPHIRE.core.directors,
         buildout: { ...XERAPHIRE.core.directors.buildout, on: false },
@@ -11310,7 +11418,11 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         const tw = " (T_wall " + rule.tWall.toFixed(1) + " h from the " + rule.tWallFrom + " CD rate)";
         return [v.acresOwned >= rule.lastAcre && v.freeAcres <= cfg.bufferAcres, (v.acresOwned < rule.lastAcre ? v.acresOwned + " acres, rule closes at #" + rule.lastAcre : v.freeAcres > cfg.bufferAcres ? v.freeAcres + " free acres, buffer " + cfg.bufferAcres : "rule closed, acres built") + tw];
       },
-      cashInHand: (c, { v, ctx, rule }) => rule ? e5Of(v, rule, ctx, c) : [false, "land rule unavailable"]
+      cashInHand: (c, { v, ctx, rule }) => rule ? e5Of(v, rule, ctx, c) : [false, "land rule unavailable"],
+      charteredRegions: (c, { v }) => {
+        const n = 1 + [1, 2, 3].filter((r) => (v.st.charters?.[r] ?? 0) > 0).length;
+        return [n >= c.min, n + " region(s) chartered (need " + c.min + ")"];
+      }
     };
     function startConditions(v, ctx) {
       const a = planView(v, ctx);
@@ -11655,8 +11767,15 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       }
       const E = endConditions(v, rule, ctx);
       const out = { stage, S, E, rule, actions: [], waits: [], nextUnlock: null, finished: stage === "D" && E.every((c) => c.ok), readouts: {} };
-      if (out.finished)
+      if (out.finished) {
         out.stage = "END";
+        if (PLAN.lategame) {
+          const aLg = planView(v, ctx, rule);
+          out.L = (PLAN.lategame.conditions ?? []).map((c) => cond(c.id, ...core.plans.check(c, aLg)));
+          const l3 = out.L.find((c) => c.id === "L3")?.ok;
+          out.lategameStage = l3 && (v.owned("Refinery") >= 1 || out.L.find((c) => c.id === "L4")?.ok) ? "G" : v.unlocked("Refinery") ? "F" : "E";
+        }
+      }
       if (!stage) {
         out.waits.push("stage: start conditions do not hold (" + S.filter((c) => c.ok === false).map((c) => c.id + ": " + c.why).join("; ") + ")");
         return decideDirectors(v, ctx, out, true);
@@ -11799,7 +11918,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         live: running && !cfg.dryRun,
         dryRun: cfg.dryRun,
         pauseSent: Object.fromEntries(pauseSent),
-        mods: { cdFarm: W.cdFarm ?? null, labRunner: W.labRunner ?? null, autoSell: W.autoSell ?? null, autoUtil: W.autoUtil ?? null, earlyGame: W.earlyGame ?? null }
+        mods: { cdFarm: W.cdFarm ?? null, labRunner: W.labRunner ?? null, autoSell: W.autoSell ?? null, autoUtil: W.autoUtil ?? null, autoCourier: W.autoCourier ?? null, earlyGame: W.earlyGame ?? null }
       };
     }
     const ledgerNote = (kind, text) => core.ledger.add(TAG, kind, text);
@@ -12060,6 +12179,8 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         live: running && !cfg.dryRun,
         dryRun: cfg.dryRun,
         stage: d?.stage ?? null,
+        lategameStage: d?.lategameStage ?? null,
+        lategame: d?.L?.map((c) => c.id + " " + (c.ok ? "ok" : "NO") + ": " + c.why) ?? [],
         stopReason,
         start: d?.S?.map((c) => c.id + " " + (c.ok === null ? "?" : c.ok ? "ok" : "NO") + ": " + c.why) ?? [],
         end: d?.E?.map((c) => c.id + " " + (c.ok ? "ok" : "NO") + ": " + c.why) ?? [],
@@ -14949,9 +15070,9 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       const line = NAMES[r] + " (not opened by Core plan): " + ["store " + usd(store), land && lack + " acres " + usd(land), fee && "courier " + usd(fee)].filter(Boolean).join(" + ") + " = " + usd(cost) + " to sell its " + made.map((g) => g.name).join(", ") + ": +" + usd(dph * 100) + "/h, payback " + (dph > 0 ? payback.toFixed(1) + " h" : "never");
       return { r, level: rg.level, adopt: true, landTo, total: { ws, camps: on("camps", ch.wood.id), saws, stores: 1 }, ws: {}, ship: {}, storeShip, cost, dph, payback, mw, newMW: Math.max(0, mw - (v.st.subscriptions?.[r]?.power ?? 0)), line };
     }
-    function gate(v, ctx, o) {
-      if (o.payback > cfg.expandPaybackH)
-        return { why: o.line + " > " + cfg.expandPaybackH + " h", offer: o };
+    function gate(v, ctx, o, maxPaybackH = cfg.expandPaybackH) {
+      if (o.payback > maxPaybackH)
+        return { why: o.line + " > " + maxPaybackH + " h", offer: o };
       const all = shortOf(v, ctx, o);
       const short = all.filter((s, k) => !feedPick(v, all.items, +Object.keys(all.items)[k]));
       short.items = all.items;
@@ -14963,11 +15084,11 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         return { why: o.line + ": need " + usd(need - v.money) + " more (money floor + " + cfg.expandBillHours + " h of bills " + usd(bills) + ")", offer: o };
       return { ok: true, offer: o };
     }
-    function trigger(v, ctx, opened = {}) {
+    function trigger(v, ctx, opened = {}, maxPaybackH = cfg.expandPaybackH) {
       for (let r = 1;r < NAMES.length; r++) {
         if (opened[r] || !(v.st.charters?.[r] > 0))
           continue;
-        const a = adoptFor(v, ctx, r), g = a?.adopt ? gate(v, ctx, a) : null;
+        const a = adoptFor(v, ctx, r), g = a?.adopt ? gate(v, ctx, a, maxPaybackH) : null;
         if (g?.ok || g?.short)
           return g;
       }
@@ -15007,7 +15128,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         if (h <= o.charter + o.land + o.fee)
           return { why: "Heartland has " + v.acresOwned + " of " + CAP[0] + " acres: its next " + o.acres + " cost " + usd(h) + ", less than " + o.line.split(":")[0] + "'s " + usd(o.charter + o.land + o.fee) + " (charter, land, courier): buildout grows it first", offer: o };
       }
-      return gate(v, ctx, o);
+      return gate(v, ctx, o, maxPaybackH);
     }
     function act(ctx, run, key, text, msg, cond, o = {}) {
       const t = run.tries?.[key];
@@ -15097,6 +15218,21 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         const n = capA - rg.landBought, c = P.landCost(P.firstAcre(r), rg.landBought, n);
         return cash(c, n + " acres") ?? act(ctx, run, "land:" + capA, "buy " + n + " acres (" + usd(c) + ")", { type: "BuyLand", amount: n, region: r }, (x) => (x.st.land_bought?.[r] ?? 0) >= capA, { hold: true });
       }
+      const floorSpecs = [
+        [ch.wood, "mineX3", "x3 merge floor"],
+        [ch.saw, "sawX2", "Saw x2 floor"],
+        ...Object.keys(run.ws).map((rid) => [v.C.recipes[+rid], "workshopV1", "Workshop v1 floor (x5)"])
+      ];
+      for (const [rc, key, label] of floorSpecs) {
+        if (!rc || v.st.layouts?.[rc.id])
+          continue;
+        const obj = cp._floorObj?.(key);
+        if (obj && cp._floorAction) {
+          const fa = cp._floorAction(ctx, "expand", rc.id, rc, obj, "expand " + NAMES[r] + ": the server did not apply the " + label + " to " + rc.name, { id: "expand:floor:" + rc.id, text: "expand " + NAMES[r] + ": apply " + label + " to " + rc.name });
+          if (fa.action)
+            return fa;
+        }
+      }
       const T = run.total;
       if (!["ws", "camps", "saws"].every((k) => rg.owned(ch.b[k]) >= T[k])) {
         const s = shipStep(v, ctx, run, rg, run.ship, "shipped", keep);
@@ -15161,12 +15297,15 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       return { done: true };
     }
     const startRun = (o, now) => ({ r: o.r, level: o.level, landTo: o.landTo, adopt: o.adopt, total: o.total, ws: o.ws, ship: o.ship, storeShip: o.storeShip, mw: o.mw, dph: o.dph, cost: o.cost, line: o.line, at: now, shipped: {}, storeShipped: {}, tries: {} });
-    function decide(v, ctx) {
+    function decide(v, ctx, out) {
       const m = mem(ctx);
       if (!m)
         return { wait: "no director memory" };
-      const mm = m.get(), now = ctx.now ?? Date.now(), mode = cfg.expand;
-      const readout = { mode, regions: Object.entries(mm.regions ?? {}).map(([r, x]) => NAMES[r] + " level " + x.level + (x.cancelled ? " (run cancelled: an offer can finish it)" : ", modelled +" + usd(x.dph * 100) + "/h")) };
+      const mm = m.get(), now = ctx.now ?? Date.now();
+      const autoAfter = cfg.expand === "ask" && out?.finished === true && cfg.expandAfterGate === "auto";
+      const mode = autoAfter ? "auto" : cfg.expand;
+      const maxPaybackH = out?.finished === true && cfg.expandLategamePaybackH > cfg.expandPaybackH ? cfg.expandLategamePaybackH : cfg.expandPaybackH;
+      const readout = { mode: autoAfter ? "auto (after E1-E5)" : mode, regions: Object.entries(mm.regions ?? {}).map(([r, x]) => NAMES[r] + " level " + x.level + (x.cancelled ? " (run cancelled: an offer can finish it)" : ", modelled +" + usd(x.dph * 100) + "/h")) };
       if (mm.fed?.length) {
         readout.fed = mm.fed.map((f) => "group " + f.group + " paused for " + (v.C.items[f.item]?.name ?? f.item));
         const fr = feedResume(v, ctx, mm, now);
@@ -15217,7 +15356,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
           readout.regions.push(NAMES[r] + " level " + a.level + ": adopted");
         }
       }
-      const t = trigger(v, ctx, mem(ctx).get().regions ?? {});
+      const t = trigger(v, ctx, mem(ctx).get().regions ?? {}, maxPaybackH);
       readout.offer = t.offer?.line ?? null;
       const go = mode === "ask" ? mm.go ?? null : null;
       if (!t.ok) {
@@ -15323,7 +15462,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     const LAB = "lab";
     const freeModules = (v) => core.modules.freeModules(v.st);
     const groupLabel = (v, g) => "group " + g.id + " (" + (g.name || v.bld(g.building).name) + ")";
-    function presetList(v, ctx = {}) {
+    function presetList(v, ctx = {}, out = null) {
       let al = null;
       try {
         al = ctx.retail?.goods ? cp._buildout?.alloc?.(v, ctx) ?? null : null;
@@ -15333,9 +15472,25 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       const ph = (g) => (al?.alloc?.[g.id] ?? 0) * g.unit * g.blockH;
       const top = al ? ctx.retail.goods.filter((g) => ph(g) > 0).sort((a, b) => ph(b) - ph(a)) : [];
       const rich = (v.st.items?.[v.idI("Manufacturing Data")] ?? 0) > cp.cfg.mdRich && (v.st.items?.[v.idI("Research Data")] ?? 0) >= T.tier2Rd;
-      const rows = top.length ? [[top[0].name, 2], ["Planks", 0], ...top.slice(1).map((g) => [g.name, 2])] : PRESET;
+      let rows = top.length ? [[top[0].name, 2], ["Planks", 0], ...top.slice(1).map((g) => [g.name, 2])] : [...PRESET];
+      if (out?.finished === true && Array.isArray(T.lategamePreset)) {
+        const qMax = (itemName) => {
+          const id = v.idI(itemName);
+          if (id == null)
+            return 0;
+          let m = 0;
+          for (const r of Object.values(v.st.recipes ?? {}))
+            if (r.outputs?.[0]?.item === id)
+              m = Math.max(m, r.quality ?? 0);
+          return m;
+        };
+        const allQ10 = ["Bookshelf", "Table", "Chair"].every((n) => qMax(n) >= 10);
+        const seen = new Set(rows.map(([n]) => n));
+        const extra = T.lategamePreset.filter(([n]) => !seen.has(n) && v.idI(n) != null);
+        rows = allQ10 ? [...extra, ...rows] : [...rows, ...extra];
+      }
       const list = rows.map(([n, focus]) => ({ product: v.idI(n), focus, tier: top.length && focus === 2 && rich ? 2 : 1 }));
-      return list.some((e) => e.product == null) ? null : Object.assign(list, { label: top.length ? "allocator list" : "Tier I list" });
+      return list.some((e) => e.product == null) ? null : Object.assign(list, { label: top.length ? "allocator list" : out?.finished === true && T.lategamePreset ? "Lategame list" : "Tier I list" });
     }
     const listText = (v, list) => list.map((e) => v.C.items[e.product]?.name + (e.focus === 2 ? " quality" : " process") + (e.tier === 2 ? " (Tier II)" : "")).join(", ");
     const sameList = (a, b) => Array.isArray(a) && a.length === b.length && a.every((e, i) => e && e.product === b[i].product && e.focus === b[i].focus && e.tier === b[i].tier);
@@ -15373,7 +15528,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       mem.set({ presetFailAt: null, presetAt: Date.now(), ...list ? { applied: sigOf(lr.cfg) } : {} });
       return true;
     }
-    function presetStep(v, ctx, cfg) {
+    function presetStep(v, ctx, cfg, out = null) {
       const lr = ctx.mods?.labRunner;
       if (!cfg.labPreset)
         return { note: "preset off (cfg.labPreset)", alert: lr && lr.running && lr.cfg?.dryRun && ctx.live ? "ALERT: the Lab runner is a dry run while Core plan is live, the Lab sends nothing" : null };
@@ -15381,7 +15536,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         return { note: "Lab runner not loaded" };
       if (v.owned("Manufacturing Lab") < 1)
         return { note: "no Manufacturing Lab yet" };
-      const list = presetList(v, ctx);
+      const list = presetList(v, ctx, out);
       if (!list)
         return { note: "preset off: an item of the Tier I list is missing from the catalog", alert: "ALERT: Lab preset items not found by name" };
       const c = lr.cfg ?? {};
@@ -15416,10 +15571,11 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       if (lab == null)
         return { note: "no Manufacturing Lab in the catalog" };
       const owned = v.owned("Manufacturing Lab");
-      if (owned < 1 || owned >= Math.min(cfg.labTarget, T.maxLabs))
-        return { note: owned + " Manufacturing Lab" + (owned === 1 ? "" : "s") + " (target " + cfg.labTarget + ")" };
+      const wantTarget = stage === "END" && cfg.labTargetLategame > cfg.labTarget ? cfg.labTargetLategame : cfg.labTarget;
+      if (owned < 1 || owned >= Math.min(wantTarget, T.maxLabs))
+        return { note: owned + " Manufacturing Lab" + (owned === 1 ? "" : "s") + " (target " + wantTarget + ")" };
       const usd = cp._usd, bd = v.bld(lab), floor = ctx.floorCents ?? 0;
-      const free = v.freeAcres - cfg.bufferAcres, acres = Math.max(0, bd.acres - Math.max(0, free)), cap = Math.min(rule?.lastAcre ?? 0, ACRE_CAP);
+      const free = v.freeAcres - cfg.bufferAcres, acres = Math.max(0, bd.acres - Math.max(0, free)), cap = stage === "END" ? ACRE_CAP : Math.min(rule?.lastAcre ?? 0, ACRE_CAP);
       if (acres && !["C", "D", "END"].includes(stage))
         return { note: "second Lab: no free acre above the " + cfg.bufferAcres + "-acre buffer (stage " + (stage ?? "-") + " buys no land for it)" };
       if (acres && v.acresOwned + acres > cap)
@@ -15457,7 +15613,12 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         return a.q > b.q && a.pl <= b.pl + eps || a.pl < b.pl - eps && a.q >= b.q;
       };
       const notes = [];
-      for (const g of v.groups.filter((x) => x.building === ws && x.count > 0 && !x.paused && furn.includes(x.recipe)).sort((a, b) => b.count - a.count)) {
+      const baseOf = (r) => Object.values(v.C.recipes).find((x) => x.building === r.building && x.inputs?.length && x.outputs?.[0]?.item === r.outputs?.[0]?.item);
+      const allGroups = Object.entries(v.st.groups ?? {}).map(([id, g]) => {
+        const pr = g.recipe != null && !v.C.recipes[g.recipe] ? v.st.recipes?.[g.recipe] : null, b = pr ? baseOf(pr) : null;
+        return { id: +id, ...g, ...b ? { recipe: b.id, process: g.recipe } : {} };
+      });
+      for (const g of allGroups.filter((x) => x.building === ws && x.count > 0 && !x.paused && furn.includes(x.recipe)).sort((a, b) => b.count - a.count)) {
         const curId = g.process ?? g.recipe, cur = recOf(curId);
         if (!cur)
           continue;
@@ -15529,7 +15690,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
           });
         }
         readout.labGroup = labGroup ? groupLabel(v, labGroup) : inPool ? inPool + " Lab in the pool, no group" : "no Manufacturing Lab";
-        const p = presetStep(v, ctx, cfg);
+        const p = presetStep(v, ctx, cfg, out);
         readout.preset = p.note;
         if (p.alert) {
           readout.alert = p.alert;
@@ -15570,7 +15731,8 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
   function registerLadderDirector(cp, core) {
     const M = core.coreMath;
     const LT = core.plans.current().core.directors.ladder;
-    const STORE = LT.tables.bankFor, [RIG, REFINERY] = LT.tables.after;
+    const STORE = LT.tables.bankFor, AFTER = LT.tables.after ?? [];
+    const RIG = AFTER[0] ?? "Oil Rig", REFINERY = AFTER[1] ?? "Refinery";
     const NAME = "ladder", WALL_CD = 5000 + cp._refineryCd;
     const fmt = (n) => Math.round(n).toLocaleString("en-US");
     const cfgOf = () => cp.cfg;
@@ -15625,11 +15787,21 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       if (stage === "D" || stage === "END") {
         if (ctx.retailOk !== true)
           return { key: "D-wait", need: false, pause: true, why: "stage D: the store has not passed the retail checkpoint" + (ctx.retailOk === false ? ctx.retailFail ? " (it failed: a new run measures the capped output)" : " (it failed with no unsold stock, so no cap: a new run checks again)" : " yet") };
-        if (!gone(v, RIG))
-          return { key: "D", need: needOf(v, RIG), arm: true, ladder: true };
-        if (!gone(v, REFINERY))
-          return { key: "D", need: needOf(v, REFINERY, v.unlocked(RIG) ? "" : RIG + " research running"), arm: true, ladder: true };
-        return { key: "D-done", need: false, why: "Refinery research started: no CD need left" };
+        const refIdx = AFTER.indexOf(REFINERY);
+        for (let i = 0;i < AFTER.length; i++) {
+          if (refIdx >= 0 && i > refIdx && !v.unlocked(REFINERY))
+            break;
+          const name = AFTER[i];
+          if (gone(v, name))
+            continue;
+          const b = v.idB(name), tech = b == null ? null : v.N.techs.find((t) => t.building === b);
+          const reqName = tech?.requires != null ? v.C.buildings[tech.requires]?.name : null;
+          if (reqName && !gone(v, reqName))
+            continue;
+          const note = reqName && !v.unlocked(reqName) ? reqName + " research running" : "";
+          return { key: "D", need: needOf(v, name, note), arm: true, ladder: true };
+        }
+        return { key: "D-done", need: false, why: (v.unlocked(REFINERY) ? "all planned unlocks started" : REFINERY + " research started") + ": no CD need left" };
       }
       return null;
     }
@@ -15841,6 +16013,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     const usd2 = (c) => "$" + (c / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const PC = core.plans.current().core, PD = PC.directors;
     const NEVER = PD.cadence.tables.never;
+    const LATEGAME_NEVER = PD.cadence.tables.lategameNever ?? [];
     const UNLOCKS = PC.unlocks;
     const TARGETS = PD.cadence.tables.targets;
     const tickOf = (v, ctx) => ctx.tick ?? v.mutTick ?? 0;
@@ -15848,7 +16021,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     const unit = (d) => d.price / Math.max(1, d.amount);
     const stockOf = (v, i) => v.st.stock?.[REGION]?.[i] ?? v.st.items?.[i] ?? 0;
     const itemName = (v, i) => v.C.items[i]?.name ?? "item " + i;
-    const neverIds = (v) => new Set(NEVER.map((n) => v.idI(n)).filter((i) => i != null));
+    const neverIds = (v, out) => new Set((out?.finished || out?.stage === "END" || v.unlocked("Refinery") ? [...NEVER, ...LATEGAME_NEVER] : NEVER).map((n) => v.idI(n)).filter((i) => i != null));
     function activeFills(v, ctx) {
       const t = tickOf(v, ctx), board = deals(ctx);
       return Object.entries(v.st.standing_fills ?? {}).map(([id, f]) => ({ deal: +id, ...f, bid: board.find((d) => d.id === +id) ?? null })).filter((f) => (f.region ?? REGION) === REGION && f.bid && (f.expires_at ?? f.bid.expires_at ?? 0) > t).map((f) => ({ ...f, left: (f.expires_at ?? f.bid.expires_at) - t }));
@@ -15924,7 +16097,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       if (!deals(ctx).length)
         return { wait: "market board not loaded (open the Market page once)" };
       const m = ctx.mem("slot"), rearm = cfg.slotRearmMinutes * 120, fills = slotFills(v, ctx);
-      const cotton = v.idI("Cotton"), never = neverIds(v), use = consumption(v);
+      const cotton = v.idI("Cotton"), never = neverIds(v, out), use = consumption(v);
       const expired = (f) => f.left != null && f.left <= 0;
       const ours = fills.filter((f) => f.mine), oursDone = (f) => !f.bid || expired(f) || f.left <= rearm;
       for (const f of ours.filter((x) => x.mine.mode === "surplus" && !oursDone(x))) {
@@ -15990,7 +16163,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       return { action: { id: "slot:" + pick.id, text: "auto-ship slot: " + why + (stale.length ? " (re-arm)" : ""), steps } };
     }
     function sellPlan(v, ctx, out) {
-      const never = neverIds(v), cotton = v.idI("Cotton"), wood = v.idI("Wood");
+      const never = neverIds(v, out), cotton = v.idI("Cotton"), wood = v.idI("Wood");
       const use = consumption(v), rf = ctx.retail, t = tickOf(v, ctx);
       const filled = new Set(Object.keys(v.st.standing_fills ?? {}).map(Number));
       const jobs = ctx.sellJobs ?? [];
@@ -16035,7 +16208,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     }
     function sellDecide(v, ctx, out) {
       const as = ctx.mods?.autoSell, mem = ctx.mem("sell"), mine = mem.get().mine ?? [];
-      const never = neverIds(v), use = consumption(v);
+      const never = neverIds(v, out), use = consumption(v);
       if (as && ctx.live)
         for (const j of (ctx.sellJobs ?? []).filter((x) => mine.includes(x.deal))) {
           if (never.has(j.item)) {
@@ -17160,6 +17333,206 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         return { ...unlockWait, readout };
       return { wait: sc.product + " Chain at max capacity: " + maxT + " " + sc.product + "/h (" + nodes.length + "/" + nodes.length + " steps)", readout };
     }
+    function draftingInfo(v) {
+      const dr = ET.drafting;
+      if (!dr || cfg.draftingOn === false)
+        return { enabled: false, tier: null, md: 0, minMd: cfg.draftingMinMd ?? 500000 };
+      const minMd = cfg.draftingMinMd ?? 500000;
+      const mdId = v.idI("Manufacturing Data");
+      const md = mdId != null ? v.st.items?.[mdId] ?? 0 : 0;
+      const keepFor = (t) => t.frame === "Wired Frame" ? Math.max(t.keep, cfg.draftingWiredKeep ?? 12) : t.keep;
+      const tier = md >= minMd ? (dr.tiers ?? []).find((t) => v.idR(t.recipe) != null && v.has(t.frame) > keepFor(t)) ?? null : null;
+      return { enabled: true, tier, md, minMd, dr };
+    }
+    function draftingStep(v, ctx, needCd) {
+      const info = draftingInfo(v);
+      if (!info.enabled)
+        return null;
+      const { dr, tier, md, minMd } = info;
+      const dbB = v.idB(dr.building);
+      if (dbB == null)
+        return null;
+      const tierRids = new Set((dr.tiers ?? []).map((t) => v.idR(t.recipe)).filter((id) => id != null));
+      const groups = v.groups.filter((g) => g.building === dbB && g.count > 0);
+      const m = ctx.mem?.("endgame");
+      if (!needCd || !tier) {
+        const active = groups.find((g) => !g.paused && (g.recipe == null || tierRids.has(g.recipe)));
+        if (active) {
+          return {
+            action: {
+              id: "eg:draft:pause:" + active.id,
+              text: "endgame: pause Drafting Bureau group " + active.id + (!needCd ? " (unlocks complete)" : md < minMd ? " (MD below reserve)" : " (frames at reserve)"),
+              steps: [{ msg: { type: "SetPaused", group: active.id, paused: true }, until: (x) => !!x.groups.find((y) => y.id === active.id)?.paused }]
+            }
+          };
+        }
+        return null;
+      }
+      if (!v.unlocked(dr.building)) {
+        const t = v.N.techs.find((x) => x.building === dbB);
+        const preOk = !t?.requires || !!v.st.unlocked_buildings?.includes(t.requires);
+        const r = techStep(v, dr.building, dbB, t, t?.cost ?? 250, preOk);
+        return r.action ? r : null;
+      }
+      const rId = v.idR(tier.recipe), r = rId != null ? v.C.recipes[rId] : null;
+      if (!r)
+        return null;
+      const bare = groups.find((g) => g.recipe == null);
+      if (bare)
+        return { action: setRecipe(v, bare, r) };
+      const wrong = groups.find((g) => tierRids.has(g.recipe) && g.recipe !== r.id);
+      if (wrong)
+        return { action: setRecipe(v, wrong, r) };
+      const paused = groups.find((g) => g.paused && g.recipe === r.id);
+      if (paused) {
+        const mw = (v.bld(dbB).draws?.power ?? 1) * paused.count, need = (ctx.floorCents ?? 0) + cp._billNeed(v, mw);
+        if (v.money < need)
+          return { wait: "Drafting Bureau: cash " + usd(v.money) + " < " + usd(need) + " to resume" };
+        return {
+          action: {
+            id: "eg:draft:resume:" + paused.id,
+            text: "endgame: resume Drafting Bureau group " + paused.id + " (" + tier.recipe + ")",
+            steps: [{ msg: { type: "SetPaused", group: paused.id, paused: false }, until: (x) => !x.groups.find((y) => y.id === paused.id)?.paused }]
+          }
+        };
+      }
+      const maxB = cfg.draftingMaxBureaus ?? 2;
+      const have = groups.filter((g) => g.recipe === r.id).reduce((a, g) => a + g.count, 0);
+      if (have < maxB) {
+        if (m)
+          m.set({ egDraft: true });
+        const b = buyStep(v, ctx, dr.building, r, dr.building + " (" + tier.recipe + ") " + (have + 1) + "/" + maxB);
+        if (b.action)
+          return b;
+      }
+      return null;
+    }
+    function nextInfraTechStep(v, list, blockWait = false) {
+      let firstWait = null;
+      for (const name of list ?? []) {
+        if (v.unlocked(name))
+          continue;
+        const b = v.idB(name), t = b == null ? null : v.N.techs.find((x) => x.building === b);
+        const cost = t?.cost ?? (name === "Refinery" ? cp._refineryCd : 0);
+        const preOk = !t?.requires || !!v.st.unlocked_buildings?.includes(t.requires);
+        const r = techStep(v, name, b, t, cost, preOk);
+        if (r.action)
+          return r;
+        if (blockWait && !firstWait)
+          firstWait = r;
+      }
+      return blockWait ? firstWait : null;
+    }
+    function ownPowerStep(v, ctx) {
+      const subMw = Object.values(v.st.subscriptions ?? {}).reduce((a, r) => a + (r?.power ?? 0), 0);
+      if (subMw < (cfg.ownPowerMinMw ?? 150) || !v.unlocked("Power Plant"))
+        return null;
+      const plantB = v.idB("Power Plant"), plantR = v.C.recipes[v.idR("Burn Coal")];
+      const mineB = v.idB("Mine"), mineR = v.C.recipes[v.idR("Mine Coal")];
+      if (plantB == null || !plantR || mineB == null || !mineR)
+        return null;
+      const plantRate = v.st.layouts?.[plantR.id]?.fx?.rate ?? 2;
+      const mwPerPlant = (plantR.generates?.power ?? 25) * plantRate;
+      const havePlants = groupsOn(v, plantB, plantR.id).reduce((a, g) => a + g.count, 0);
+      const wantPlants = Math.min(10, Math.floor(subMw / mwPerPlant));
+      if (havePlants >= wantPlants)
+        return null;
+      const coalId = v.idI("Coal");
+      const coalPerRun = plantR.inputs?.find((i) => i.item === coalId)?.amount ?? 30;
+      const coalPerPlantH = 7200 / plantR.ticks * coalPerRun * plantRate;
+      const coalPerMineH = 7200 / mineR.ticks * (mineR.outputs?.[0]?.amount ?? 2) * (v.st.layouts?.[mineR.id]?.fx?.rate ?? 3);
+      const needMines = Math.ceil((havePlants + 1) * coalPerPlantH / coalPerMineH - 0.000000001);
+      const rMine = buildStep(v, ctx, "Mine", "Mine Coal", needMines, { key: "mineX3", label: "x3 merge floor" });
+      if (rMine?.action)
+        return rMine;
+      const rPlant = buildStep(v, ctx, "Power Plant", "Burn Coal", havePlants + 1, { key: "powerX2", label: "Power x2 floor" });
+      return rPlant?.action ? rPlant : null;
+    }
+    function lategameDecide(v, ctx, out, checklist) {
+      const goal = cfg.lategameGoal ?? "supplyChain";
+      const drInfo = draftingInfo(v);
+      const hasFuel = v.running("Refinery", "Refine Fuel") > 0 && v.has("Fuel") >= 150;
+      const courierMod = ctx.mods?.autoCourier;
+      const lategame = {
+        stage: out.lategameStage ?? (v.unlocked("Refinery") ? "F" : "E"),
+        goal,
+        drafting: !drInfo.enabled ? "off" : drInfo.tier ? drInfo.tier.recipe : drInfo.md < drInfo.minMd ? "MD below reserve" : "frames at reserve",
+        courier: hasFuel ? courierMod?.conf?.on ? "autoCourier on" : "Fuel ready: enable autoCourier" : "waiting for Fuel"
+      };
+      const withLg = (res) => ({ ...res, readout: { ...res.readout ?? {}, checklist, lategame } });
+      if (!v.unlocked("Refinery")) {
+        const b = v.idB("Refinery"), t = b == null ? null : v.N.techs.find((x) => x.building === b), cost = t?.cost ?? cp._refineryCd;
+        const preOk = !t?.requires || !!v.st.unlocked_buildings?.includes(t.requires);
+        if (b != null && v.research?.building !== b)
+          out.cdNeed = { b, name: "Refinery", cd: cost, prereqsMet: preOk, note: preOk ? "" : "needs Oil Rig first" };
+        const ref = techStep(v, "Refinery", b, t, cost, preOk);
+        if (ref.action)
+          return withLg(ref);
+        for (const step of [
+          () => plantStep(v, ctx),
+          () => buildStep(v, ctx, "Mine", "Mine Copper Ore", MINES_PER_SMELTER * SMELTERS, { key: "mineX3", label: "x3 merge floor" }),
+          () => buildStep(v, ctx, "Smelter", "Draw Copper Wire", SMELTERS, { key: "smeltX3", label: "Smelt x3 floor" })
+        ]) {
+          const r = step();
+          if (r)
+            return withLg(r);
+        }
+        const dr = draftingStep(v, ctx, true);
+        if (dr)
+          return withLg(dr);
+        if (!(drInfo.enabled && drInfo.md >= drInfo.minMd && v.unlocked(ET.drafting.building))) {
+          const g = gateStep(v, ctx);
+          if (g)
+            return withLg(g);
+        }
+        return withLg(ref);
+      }
+      const resumeGate = gateStep(v, ctx, "off");
+      if (resumeGate)
+        return withLg(resumeGate);
+      const allTechNames = goal === "allTech" ? [...v.N.techs].sort((a, b) => (a.cost ?? 0) - (b.cost ?? 0)).map((t) => v.C.buildings[t.building]?.name).filter(Boolean) : ET.infraUnlocks ?? [];
+      const needCd = allTechNames.some((n) => !v.unlocked(n));
+      if (goal === "supplyChain") {
+        if (!v.unlocked("Chemical Plant")) {
+          const rChem = nextInfraTechStep(v, ["Chemical Plant"], true);
+          if (rChem?.action)
+            return withLg(rChem);
+          const rDraft = draftingStep(v, ctx, needCd);
+          if (rDraft)
+            return withLg(rDraft);
+          return withLg(rChem ?? { wait: "Chemical Plant: waiting" });
+        }
+        const rInfra = nextInfraTechStep(v, ET.infraUnlocks, false);
+        if (rInfra)
+          return withLg(rInfra);
+        const rDraft = draftingStep(v, ctx, needCd);
+        if (rDraft)
+          return withLg(rDraft);
+        return withLg(scaleDecide(v, ctx, out, checklist));
+      }
+      const rTech = nextInfraTechStep(v, allTechNames, false);
+      if (rTech)
+        return withLg(rTech);
+      for (const p of ET.petrochem ?? []) {
+        if (!v.unlocked(p.b))
+          continue;
+        const r = buildStep(v, ctx, p.b, p.r, p.min, p.floor);
+        if (r)
+          return withLg(r);
+      }
+      const rDraft = draftingStep(v, ctx, needCd);
+      if (rDraft)
+        return withLg(rDraft);
+      const rPow = ownPowerStep(v, ctx);
+      if (rPow)
+        return withLg(rPow);
+      if (goal === "allTech" && needCd) {
+        const waitTech = nextInfraTechStep(v, allTechNames, true);
+        if (waitTech)
+          return withLg(waitTech);
+      }
+      return withLg({ wait: "Lategame (" + goal + ") steady: infrastructure and petrochem online" });
+    }
     function endgameDecide(v, ctx, out) {
       const checklist = TARGETS.map(([n, want]) => ({ item: n, have: Math.floor(v.has(n)), want, ok: v.has(n) >= want }));
       const finished = !!out.finished || Array.isArray(out.E) && out.E.length > 0 && out.E.every((c) => c.ok);
@@ -17169,6 +17542,8 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       }
       if (ET.powerGrid)
         return powerGridDecide(v, ctx, out, checklist);
+      if (ET.infraUnlocks)
+        return lategameDecide(v, ctx, out, checklist);
       if (ET.scale)
         return scaleDecide(v, ctx, out, checklist);
       const b = v.idB("Refinery"), t = b == null ? null : v.N.techs.find((x) => x.building === b), cost = t?.cost ?? cp._refineryCd;
@@ -17211,12 +17586,13 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       name: "endgame",
       order: 90,
       always: true,
+      defaults: core.plans.copy(core.plans.current().core.directors.endgame.defaults ?? {}),
       context: egContext,
       decide: endgameDecide,
       whenOff: (v, ctx) => gateStep(v, ctx, "off"),
-      duties: () => [{ duty: "endgame: Assembly Plant, copper Mines, wire Smelter, stock gates, Refinery start (off unless cfg.dir_endgame)", owner: "Core plan", done: cfg.dir_endgame === true }]
+      duties: () => [{ duty: "endgame: Drafting Bureau, Refinery & infrastructure, petrochem, and supply chain scaling", owner: "Core plan", done: cfg.dir_endgame === true }]
     });
-    cp._endgame = { endgameDecide, gateStep, egContext, CHAIN, MINES_PER_SMELTER, solveChain, maxTier, reclaimStep, scaleDecide, powerGridPlan, powerGridDecide };
+    cp._endgame = { endgameDecide, gateStep, egContext, CHAIN, MINES_PER_SMELTER, solveChain, maxTier, reclaimStep, scaleDecide, powerGridPlan, powerGridDecide, draftingStep, ownPowerStep, lategameDecide };
   }
 
   // src/core-plan/directors/index.js
@@ -18754,11 +19130,19 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       return st[st.length - 1][0];
     };
     const endName = (id) => planOf(cfg.plan).core.end.find((e) => e.id === id)?.name;
+    const lgStages = () => (planOf(cfg.plan).core.lategame?.stages ?? []).map((x) => [x.id, x.name]);
+    const lgName = (id) => planOf(cfg.plan).core.lategame?.conditions?.find((c) => c.id === id)?.name;
+    const lgStageName = (id) => lgStages().find(([k]) => k === id)?.[1];
     const phaseCount = () => {
       const ps = PLAN().phases;
       return ps[ps.length - 1].phase + 1;
     };
     function cpProgress(cp) {
+      if (cp.stage === "END" && cp.lategameStage) {
+        const LG = lgStages(), j = LG.findIndex(([k]) => k === cp.lategameStage);
+        if (j >= 0 && LG.length)
+          return (j + 1) / LG.length * 100;
+      }
       const STAGES = stages(), i = STAGES.findIndex(([k]) => k === cp.stage);
       if (cp.stage === "END")
         return 100;
@@ -18769,12 +19153,19 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     }
     function cpChecklist(cp) {
       const STAGES = stages(), i = cp.stage === "END" ? STAGES.length : STAGES.findIndex(([k]) => k === cp.stage);
+      const LG = cp.stage === "END" && cp.lategameStage ? lgStages() : [];
+      const li = LG.findIndex(([k]) => k === cp.lategameStage);
       return [
         ...STAGES.map(([k, what], j) => ["Stage " + k + " · " + what, j < i ? "✓" : j === i ? "now" : "·"]),
         ...cp.end.map((e) => {
           const m = /^(E\d) (ok|NO):/.exec(e);
           return m ? [m[1] + " · " + (endName(m[1]) ?? ""), m[2] === "ok" ? "✓" : "·"] : [e, ""];
-        })
+        }),
+        ...LG.map(([k, what], j) => ["Stage " + k + " · " + what, j < li ? "✓" : j === li ? "now" : "·"]),
+        ...cp.stage === "END" && cp.lategameStage ? (cp.lategame ?? []).map((e) => {
+          const m = /^(L\d) (ok|NO):/.exec(e);
+          return m ? [m[1] + " · " + (lgName(m[1]) ?? ""), m[2] === "ok" ? "✓" : "·"] : [e, ""];
+        }) : []
       ];
     }
     const cpMode = (c) => c.resumeIn ? "resuming Live in " + c.resumeIn + " s" : c.running ? c.dryRun ? "dry run" : "live" : "stopped";
@@ -18855,7 +19246,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         const marks = list.filter(([, v]) => /^(✓|·|researching|queued)/.test(v));
         const plan = planOf(cfg.plan).label;
         if (cv)
-          refs.hero.set(cp.stage === "END" ? "Done" : cp.stage ? "Stage " + cp.stage : "Starting", cp.stage === "END" ? "end conditions met" : cp.stage ? "of " + lastStage() + " · core game" : "core game", cpProgress(cp), plan);
+          refs.hero.set(cp.stage === "END" ? cp.lategameStage ? "Stage " + cp.lategameStage : "Done" : cp.stage ? "Stage " + cp.stage : "Starting", cp.stage === "END" ? cp.lategameStage ? "lategame · " + (lgStageName(cp.lategameStage) ?? "") : "end conditions met" : cp.stage ? "of " + lastStage() + " · core game" : "core game", cpProgress(cp), plan);
         else
           refs.hero.set(ph === "done" ? "Early game done" : `Phase ${ph}`, ph === "done" ? "core game next" : "of " + phaseCount() + " · early game", (ph === "done" ? 100 : marks.length ? marks.filter(([, v]) => v.startsWith("✓")).length / marks.length * 100 : 0) / (stages().length + 1), plan);
         const cr = Rn.cashRate();

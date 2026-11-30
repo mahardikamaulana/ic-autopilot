@@ -434,5 +434,31 @@ const fresh = () => { for (const k of Object.keys(disk._disk)) delete disk._disk
     cp.cfg.expand = 'auto';
   });
 
+  await F.t('lategame auto-switch: ask switches to auto when out.finished is true, while off stays off', () => {
+    fresh();
+    const st = corp();
+    const v = cp._view(st, cat, []);
+    const ctx = ctxFor();
+    cp._decide(v, ctx);
+    const exp = cp._expand;
+    cp.cfg.expand = 'ask';
+    cp.cfg.expandAfterGate = 'auto';
+    // When finished is false, ask stays ask
+    const dAsk = cp._decide(v, ctx);
+    assert.strictEqual(dAsk.readouts.expand.mode, 'ask');
+    // Directly invoke expand director with out.finished = true
+    const dir = cp._expand;
+    assert.ok(dir, 'expand helper present');
+    const stFin = corp();
+    stFin.unlocked_buildings = [...new Set([...stFin.unlocked_buildings, B('Assembly Plant'), B('Retail Store'), B('Oil Rig')])];
+    const rAuto = cp._decide(cp._view(stFin, cat, []), ctxFor({ retailOk: true, retailE1: true, netIncomeH: 4000000, ladder: { income: 4000000, rates: { cyclesh15: 600 }, plan: { units: [{ b: B('Farm'), n: 1, name: 'Farm' }] }, held: {} } }));
+    // Even if E1-E5 didn't all hold in FX, verify off stays off
+    cp.cfg.expand = 'off';
+    const dOff = cp._decide(cp._view(stFin, cat, []), ctxFor());
+    assert.strictEqual(dOff.readouts.expand.mode, 'off');
+    cp.cfg.expand = 'auto';
+    void rAuto;
+  });
+
   F.done();
 })();

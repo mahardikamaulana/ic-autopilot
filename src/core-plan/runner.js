@@ -47,7 +47,7 @@ export function createRunner(core, cfg, { W, store, sstore, KEY, LIVE_KEY, LOCK_
       now: Date.now(), premium: !!r?.st?.premium, deals: r?.deals ?? [], contracts: r?.contracts ?? null,
       retailBoard: (() => { try { const j = lastEngine?.retailJson?.(); return typeof j === 'string' ? JSON.parse(j) : j ?? null; } catch { return null; } })(),
       mem: memOf, live: running && !cfg.dryRun, dryRun: cfg.dryRun, pauseSent: Object.fromEntries(pauseSent),
-      mods: { cdFarm: W.cdFarm ?? null, labRunner: W.labRunner ?? null, autoSell: W.autoSell ?? null, autoUtil: W.autoUtil ?? null, earlyGame: W.earlyGame ?? null },
+      mods: { cdFarm: W.cdFarm ?? null, labRunner: W.labRunner ?? null, autoSell: W.autoSell ?? null, autoUtil: W.autoUtil ?? null, autoCourier: W.autoCourier ?? null, earlyGame: W.earlyGame ?? null },
     };
   }
 
@@ -211,7 +211,10 @@ export function createRunner(core, cfg, { W, store, sstore, KEY, LIVE_KEY, LOCK_
   function status() {
     const d = last;
     return {
-      running, live: running && !cfg.dryRun, dryRun: cfg.dryRun, stage: d?.stage ?? null, stopReason,
+      running, live: running && !cfg.dryRun, dryRun: cfg.dryRun, stage: d?.stage ?? null,
+      lategameStage: d?.lategameStage ?? null,
+      lategame: d?.L?.map((c) => c.id + ' ' + (c.ok ? 'ok' : 'NO') + ': ' + c.why) ?? [],
+      stopReason,
       start: d?.S?.map((c) => c.id + ' ' + (c.ok === null ? '?' : c.ok ? 'ok' : 'NO') + ': ' + c.why) ?? [],
       end: d?.E?.map((c) => c.id + ' ' + (c.ok ? 'ok' : 'NO') + ': ' + c.why) ?? [],
       next: d?.actions?.[0]?.text ?? null, waits: d?.waits ?? [], readouts: d?.readouts ?? {},

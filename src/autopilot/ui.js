@@ -160,9 +160,16 @@ export function createUi(core, cfg, DEFAULTS, state, { W, store, HAS_DOM, S, D, 
   const stages = () => planOf(cfg.plan).core.stages.map((x) => [x.id, x.name]);
   const lastStage = () => { const st = stages(); return st[st.length - 1][0]; };
   const endName = (id) => planOf(cfg.plan).core.end.find((e) => e.id === id)?.name;
+  const lgStages = () => (planOf(cfg.plan).core.lategame?.stages ?? []).map((x) => [x.id, x.name]);
+  const lgName = (id) => planOf(cfg.plan).core.lategame?.conditions?.find((c) => c.id === id)?.name;
+  const lgStageName = (id) => lgStages().find(([k]) => k === id)?.[1];
   const phaseCount = () => { const ps = PLAN().phases; return ps[ps.length - 1].phase + 1; };
 
   function cpProgress(cp) {
+    if (cp.stage === 'END' && cp.lategameStage) {
+      const LG = lgStages(), j = LG.findIndex(([k]) => k === cp.lategameStage);
+      if (j >= 0 && LG.length) return ((j + 1) / LG.length) * 100;
+    }
     const STAGES = stages(), i = STAGES.findIndex(([k]) => k === cp.stage);
     if (cp.stage === 'END') return 100;
     if (i < 0) return 100 / (STAGES.length + 1);
@@ -171,9 +178,13 @@ export function createUi(core, cfg, DEFAULTS, state, { W, store, HAS_DOM, S, D, 
   }
   function cpChecklist(cp) {
     const STAGES = stages(), i = cp.stage === 'END' ? STAGES.length : STAGES.findIndex(([k]) => k === cp.stage);
+    const LG = cp.stage === 'END' && cp.lategameStage ? lgStages() : [];
+    const li = LG.findIndex(([k]) => k === cp.lategameStage);
     return [
       ...STAGES.map(([k, what], j) => ['Stage ' + k + ' · ' + what, j < i ? '✓' : j === i ? 'now' : '·']),
       ...cp.end.map((e) => { const m = /^(E\d) (ok|NO):/.exec(e); return m ? [m[1] + ' · ' + (endName(m[1]) ?? ''), m[2] === 'ok' ? '✓' : '·'] : [e, '']; }),
+      ...LG.map(([k, what], j) => ['Stage ' + k + ' · ' + what, j < li ? '✓' : j === li ? 'now' : '·']),
+      ...(cp.stage === 'END' && cp.lategameStage ? (cp.lategame ?? []).map((e) => { const m = /^(L\d) (ok|NO):/.exec(e); return m ? [m[1] + ' · ' + (lgName(m[1]) ?? ''), m[2] === 'ok' ? '✓' : '·'] : [e, '']; }) : []),
     ];
   }
   const cpMode = (c) => (c.resumeIn ? 'resuming Live in ' + c.resumeIn + ' s' : c.running ? (c.dryRun ? 'dry run' : 'live') : 'stopped');
@@ -225,7 +236,7 @@ export function createUi(core, cfg, DEFAULTS, state, { W, store, HAS_DOM, S, D, 
       const list = Rn.checklist(s);
       const marks = list.filter(([, v]) => /^(✓|·|researching|queued)/.test(v));
       const plan = planOf(cfg.plan).label;
-      if (cv) refs.hero.set(cp.stage === 'END' ? 'Done' : cp.stage ? 'Stage ' + cp.stage : 'Starting', cp.stage === 'END' ? 'end conditions met' : cp.stage ? 'of ' + lastStage() + ' · core game' : 'core game', cpProgress(cp), plan);
+      if (cv) refs.hero.set(cp.stage === 'END' ? (cp.lategameStage ? 'Stage ' + cp.lategameStage : 'Done') : cp.stage ? 'Stage ' + cp.stage : 'Starting', cp.stage === 'END' ? (cp.lategameStage ? 'lategame · ' + (lgStageName(cp.lategameStage) ?? '') : 'end conditions met') : cp.stage ? 'of ' + lastStage() + ' · core game' : 'core game', cpProgress(cp), plan);
       else refs.hero.set(ph === 'done' ? 'Early game done' : `Phase ${ph}`, ph === 'done' ? 'core game next' : 'of ' + phaseCount() + ' · early game',
         (ph === 'done' ? 100 : marks.length ? (marks.filter(([, v]) => v.startsWith('✓')).length / marks.length) * 100 : 0) / (stages().length + 1), plan);
       const cr = Rn.cashRate();
