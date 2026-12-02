@@ -522,7 +522,8 @@ export function createBuildoutActions(cp, core, cfg, P) {
     const coming = core.planner.queued({ st: v.st, catalog: v.catalog, region: REGION }).demolishAcres;
     const free = Math.max(0, v.freeAcres + coming - cfg.bufferAcres), need = cGap * campA + sGap * sawA - free;
     if (!sGap || need <= 0) return al.burn && al.extra > 0 && tg.chain.sawmillsNoStock > e.saws ? { status: 'no conversion while the Planks stock above the reserve feeds the Workshops (' + Math.round(v.has('Planks')) + ' in stock, burned at +' + Math.round(al.extra) + '/h)' } : null;
-    if (v.acresOwned < Math.min(rule?.lastAcre ?? ACRE_CAP, ACRE_CAP)) return null;
+    const acreCap = core.hq?.acreCap?.(v.st, 0, v.catalog) ?? ACRE_CAP;
+    if (v.acresOwned < Math.min(rule?.lastAcre ?? acreCap, acreCap)) return null;
     if (!(ctx.deals ?? []).length) return { status: 'no conversion: market rows not loaded (an output is only valued by its bid)' };
     const nb = nextBuildStep(v, { ...ctx, _boEngine: e, _boTargets: tg }, rule, stage);
     if (nb.pick || nb.saving) return null;
@@ -639,13 +640,14 @@ export function createBuildoutActions(cp, core, cfg, P) {
     const acres = stage === 'B' ? Math.max(0, bd.acres - Math.max(0, v.freeAcres - cfg.bufferAcres)) : Math.max(0, cfg.bufferAcres + bd.acres - v.freeAcres);
     let landCents = 0;
     if (acres > 0) {
+      const acreCap = core.hq?.acreCap?.(v.st, 0, v.catalog) ?? ACRE_CAP;
       if (stage === 'B') {
         const last = cp._acrePriceCents(v.landBought + acres - 1), pb = (last / 100 + BLOCK_SHARE) / blockHourly(ctx, e);
         if (pb > cfg.landPaybackAB) return { closed: true, wait: why + ': acre #' + (v.acresOwned + acres) + ' ' + usd(last) + ' + block ' + usd(BLOCK_SHARE * 100) + ' pays back in ' + pb.toFixed(1) + ' h > ' + cfg.landPaybackAB + ' h (Stage A-B rule closed)' };
-        if (v.acresOwned + acres > ACRE_CAP) return { closed: true, wait: why + ': no free acre and Heartland is at its cap (' + ACRE_CAP + ' acres)' };
+        if (v.acresOwned + acres > acreCap) return { closed: true, wait: why + ': no free acre and Heartland is at its cap (' + acreCap + ' acres)' };
       } else {
         if (stage !== 'C' && stage !== 'D') return { wait: why + ': no free acre (stage ' + stage + ' builds on free land only, ' + v.freeAcres + ' free, buffer ' + cfg.bufferAcres + ')' };
-        if (v.acresOwned + acres > Math.min(rule.lastAcre, ACRE_CAP)) return { closed: true, wait: why + ': no free acre and the land rule closes at #' + Math.min(rule.lastAcre, ACRE_CAP) };
+        if (v.acresOwned + acres > Math.min(rule.lastAcre, acreCap)) return { closed: true, wait: why + ': no free acre and the land rule closes at #' + Math.min(rule.lastAcre, acreCap) };
         const capC = acreCapCents(v), lastC = cp._acrePriceCents(v.landBought + acres - 1);
         if (lastC > capC) return { closed: true, wait: why + ': acre #' + (v.acresOwned + acres) + ' ' + usd(lastC) + ' is dearer than a region acre (' + usd(capC) + ', cfg.heartlandLandCap)' };
       }

@@ -185,6 +185,7 @@ export function createUi(core, cfg, DEFAULTS, state, { W, store, HAS_DOM, S, D, 
       ...cp.end.map((e) => { const m = /^(E\d) (ok|NO):/.exec(e); return m ? [m[1] + ' · ' + (endName(m[1]) ?? ''), m[2] === 'ok' ? '✓' : '·'] : [e, '']; }),
       ...LG.map(([k, what], j) => ['Stage ' + k + ' · ' + what, j < li ? '✓' : j === li ? 'now' : '·']),
       ...(cp.stage === 'END' && cp.lategameStage ? (cp.lategame ?? []).map((e) => { const m = /^(L\d) (ok|NO):/.exec(e); return m ? [m[1] + ' · ' + (lgName(m[1]) ?? ''), m[2] === 'ok' ? '✓' : '·'] : [e, '']; }) : []),
+      ...(cp.stage === 'END' && cp.achievements?.total > 0 ? [['Achievements', cp.achievements.unlocked + ' / ' + cp.achievements.total]] : []),
     ];
   }
   const cpMode = (c) => (c.resumeIn ? 'resuming Live in ' + c.resumeIn + ' s' : c.running ? (c.dryRun ? 'dry run' : 'live') : 'stopped');

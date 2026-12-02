@@ -193,6 +193,64 @@ const F = require('./cp-fixtures');
     assert.deepStrictEqual(globalThis.idleCore.modules.fleetCells(e.snapshot()), [], 'WASM removed module (4294967295 empty sentinel ignored)');
   });
 
+  await F.t('Achievements #21 Specialist & #29 Color Coordinated: solver finds 6 Specialist and 6 edge-matched hex modules', () => {
+    const specs = [10, 11, 12, 13, 14, 15].map((id) => OC(id, { quirks: [{ kind: 'Specialist', building: FELL.building }] }));
+    const { st, p } = corp({ 1: grp(FELL, 10) }, specs, { achievements: [] });
+    play(st, p);
+    assert.strictEqual(Object.keys(p.target[1]).length, 6, 'fills all 6 sockets with Specialists for #21');
+
+    // #29 Color Coordinated: 6 modules whose sides satisfy all 6 hex edges verified by engine
+    const colored = [
+      OC(30, { sides: 'rggggg' }), // side 0 = r
+      OC(31, { sides: 'gggrgb' }), // side 3 = r, side 5 = b
+      OC(32, { sides: 'ggbgyg' }), // side 2 = b, side 4 = y
+      OC(33, { sides: 'gygogg' }), // side 1 = y, side 3 = o
+      OC(34, { sides: 'ogpgog' }), // side 0 = o, side 2 = p
+      OC(35, { sides: 'gcgggp' }), // side 5 = p (wait: -1,0 side 1 -> 0,-1 side 4)
+    ];
+    // Fix colored[0] side 4 and colored[5] side 1 to match 'c':
+    colored[0].sides = 'rgggcg';
+    colored[5].sides = 'gcgggp';
+    const sol = am._achievementLayout({ ...structuredClone(fx.snap), groups: { 1: grp(FELL, 10) }, module_defs: Object.fromEntries(colored.map((d) => [d.id, d])), achievements: [21] }, cat);
+    assert.ok(sol && sol.achId === 29, 'solves #29 Color Coordinated');
+    assert.strictEqual(Object.keys(sol.cells).length, 6);
+  });
+
+  await F.t('HQ buffs: Assembly Lines speed, Calibration + Quality Control quality, and Fleet Fuel cap', () => {
+    const CA = { id: 4, kind: 132, name: 'Calibrator Module Mk5', ticks_bonus: 0, inputs_bonus: 0, neighbor_pct: 0, quirks: [] };
+    const CHAIR = R('Make Chair'), store = { building: cat.buildings.find((b) => b.name === 'Retail Store').id, count: 1, recipe: null, assortment: [CHAIR.outputs[0].item], modules: {}, paused: false, work: [] };
+    const baseRow = corp({ 1: grp(CHAIR, 10, { '0,-1': 4 }), 2: store }, [CA], { achievements: [] }).p.rows.find((r) => r.group === 1);
+    const hqRow = corp({ 1: grp(CHAIR, 10, { '0,-1': 4 }), 2: store }, [CA], {
+      achievements: [27],
+      hq: { bought: 90, nodes: { 6: 5, 7: 5, 8: 5, 11: 5, 13: 4, 14: 4 } },
+    }).p.rows.find((r) => r.group === 1);
+    assert.ok(hqRow.now > baseRow.now, 'HQ speed + Calibration quality raise Calibrator group value: ' + baseRow.now + ' -> ' + hqRow.now);
+
+    // Fleet Fuel I+II (10%) + Full Throttle (1%) leaves only 39% room before the 50% cap
+    const r0 = RF(20, { inputs_bonus: -50 });
+    const pBase = corp({ 1: grp(FELL, 5), 3: dispatchGrp }, [r0], { shipments: truckShip(10, 0, 3), achievements: [] }).p;
+    const pHq = corp({ 1: grp(FELL, 5), 3: dispatchGrp }, [r0], { shipments: truckShip(10, 0, 3), achievements: [8], hq: { bought: 10, nodes: { 15: 5, 16: 5 } } }).p;
+    assert.ok(pHq.top < pBase.top, 'HQ + Full Throttle reduces marginal fuel savings of Fleet Refiner (' + pHq.top + ' < ' + pBase.top + ')');
+  });
+
+  await F.t('Harmonic Resonator TuneModule: opt-in toggle off by default, tunes when enabled with 1,500 Insp + 1 Seal', () => {
+    const res = { id: 90, kind: 133, name: 'Harmonic Resonator', ticks_bonus: 0, inputs_bonus: 0, neighbor_pct: 4, quirks: [], sides: 'yyyyyy', tunable: true };
+    const b1 = OC(91, { sides: 'bbbbbb' }), b2 = OC(92, { sides: 'bbbbbb' });
+    // Put Resonator at 0,-1 (touches 1,-1 and -1,0) next to two all-blue Overclocks
+    const groups = { 1: grp(FELL, 50, { '0,-1': 90, '1,-1': 91, '-1,0': 92 }) };
+    const extra = { items: { ...fx.snap.items, 135: 2000 }, stock: { 0: { ...fx.snap.stock[0], 138: 1 } } };
+
+    // Default (tuneResonator: false): no TuneModule emitted
+    const pOff = corp(groups, [res, b1, b2], extra, { tuneResonator: false }).p;
+    assert.ok(!pOff.steps.some((s) => s.msg.type === 'TuneModule'), 'never tunes when toggle is off');
+
+    // Opt-in (tuneResonator: true): emits TuneModule to 'b'
+    const pOn = corp(groups, [res, b1, b2], extra, { tuneResonator: true }).p;
+    const tuneStep = pOn.steps.find((s) => s.msg.type === 'TuneModule');
+    assert.ok(tuneStep, 'emits TuneModule when enabled and neighbor color matches increase');
+    assert.deepStrictEqual(tuneStep.msg, { type: 'TuneModule', module: 90, color: 'b' });
+  });
+
   globalThis.autoModules?._unload(); globalThis.moduleWatch?._unload();
   F.unload();
   F.done();

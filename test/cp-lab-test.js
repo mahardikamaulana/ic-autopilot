@@ -499,6 +499,19 @@ function fakeLab({ running = true, dryRun = true, mode = 'process', list = [], s
     assert.match(bD.note, /target 2/);
     const bEnd = cp._lab.labBuy(cp._view(st, F.board.catalog, []), F.ctxOf(), cp.cfg, { lastAcre: 360 }, 'END');
     assert.ok(bEnd.want, 'END raises Lab target to 4: ' + bEnd.note);
+
+    // Master Refiner (#13): prioritizes Fuel process in END and adopts researched Refinery process onto Refinery group
+    delete st.recipes[2147483648];
+    const refId = B('Refinery'), fuelId = I('Fuel');
+    st.unlocked_buildings.push(refId);
+    const listEnd = cp._lab.presetList(cp._view(st, F.board.catalog, []), F.ctxOf(), { finished: true });
+    assert.strictEqual(listEnd[0].product, fuelId, 'prioritizes Fuel process when Master Refiner locked');
+
+    const refRc = F.board.catalog.recipes.find((r) => r.name === 'Refine Fuel');
+    st.groups[91] = { building: refId, region: 0, count: 1, recipe: refRc.id };
+    st.recipes[2147483649] = { id: 2147483649, name: 'Fuel Process #2', building: refId, inputs: refRc.inputs, outputs: refRc.outputs, ticks: refRc.ticks, quality: 0 };
+    const adRef = cp._lab.adoptStep(cp._view(st, F.board.catalog, []), F.ctxOf());
+    assert.deepStrictEqual(adRef.action?.steps[0].msg, { type: 'SetRecipe', group: 91, recipe: 2147483649 });
     F.unload();
   });
 

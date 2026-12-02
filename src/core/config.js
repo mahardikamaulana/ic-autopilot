@@ -16,6 +16,7 @@ export function createConfig({ store, hasDom, W, ledgerApi, toast, h }) {
     try { if (W.autoUtil?.running) { W.autoUtil.stop(); live.push('Auto utilities'); } } catch (e) { console.error(e); }
     try { if (W.autoModules?.running) { W.autoModules.stop(); live.push('Auto modules'); } } catch (e) { console.error(e); }
     try { if (W.autoCourier?.running) { W.autoCourier.stop(); live.push('Auto courier'); } } catch (e) { console.error(e); }
+    try { if (W.autoHq?.running) { W.autoHq.stop(); live.push('Auto HQ'); } } catch (e) { console.error(e); }
     ledgerApi.add('--', 'info', 'stop all (' + why + '): ' + (live.join(' + ') || 'nothing was running'));
     toast(live.length ? 'Stopped ' + live.join(' + ') + ' (' + why + ')' : 'Nothing was running');
     return live;
@@ -26,7 +27,7 @@ export function createConfig({ store, hasDom, W, ledgerApi, toast, h }) {
 
   const rep = (_k, v) => (v === Infinity ? 'Infinity' : v);
   const rev = (_k, v) => (v === 'Infinity' ? Infinity : v);
-  const MODS = ['earlyGame', 'cdFarm', 'labRunner', 'autoUtil', 'autoTransfer', 'corePlan', 'moduleWatch', 'autoModules', 'autoCourier'];
+  const MODS = ['earlyGame', 'cdFarm', 'labRunner', 'autoUtil', 'autoTransfer', 'corePlan', 'moduleWatch', 'autoModules', 'autoCourier', 'autoHq'];
 
   function exportConfig() {
     const out = { app: 'idlecorp-toolkit', format: 1, exportedAt: new Date().toISOString() };

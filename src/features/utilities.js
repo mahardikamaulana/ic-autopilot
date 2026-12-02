@@ -59,7 +59,10 @@ export function createAutoUtil(core) {
     return m;
   }
   const asks = new Map();
+  const powerHolds = new Map();
   function ask(util, region, mw, tick, ticks = 600) { if (mw > 0) asks.set(util + ':' + region, { mw, until: tick + ticks }); else asks.delete(util + ':' + region); }
+  function holdPower(region, untilTick) { powerHolds.set(Number(region), Number(untilTick) || 0); }
+  function clearHold(region) { powerHolds.delete(Number(region)); }
 
   function eventPlan(pev, tick) {
     if (!pev || !(tick > 0) || !(pev.end > tick) || pev.mult === 1) return null;
@@ -188,6 +191,9 @@ export function createAutoUtil(core) {
     const d = decide({ util, have: m.have, want, peak, observedMs: now - c.first, holdMs, money, bills, ticksToBill, canLower: Array.isArray(r.contracts), urgent, mult, keepWhy: m.mode === 'pre' ? 'keeping spare for the batteries before NPC power x' + ev.mult : null });
     const where = regionName(region);
     const row = { region, util, have: m.have, need: m.need, want, kind: d.kind };
+    if (util === 'power' && (powerHolds.get(region) ?? 0) > r.tick && d.kind === 'raise') {
+      return { ...row, text: 'Held by endgame achievement pass', tone: 'muted' };
+    }
     if (d.kind === 'raise' || d.kind === 'lower') {
       if (now < c.retryAt) return { ...row, text: 'Retrying in ' + Math.ceil((c.retryAt - now) / 1000) + ' s', tone: 'warn' };
       const was = m.have;
@@ -311,7 +317,7 @@ export function createAutoUtil(core) {
     get running() { return anyOn(); },
     exportCfg: () => ({ cfg: persistable() }),
     importCfg(o) { const r = apply(o?.cfg ?? o); save(); ensureLoop(); renderAll(); return r; },
-    raiseRoom, ask, _measure: measure, _want: wantOf, _decide: decide, _regionsOf: regionsOf, _eventPlan: eventPlan, _eventLine: eventLine, _step: step, _info: info,
+    raiseRoom, ask, holdPower, clearHold, _measure: measure, _want: wantOf, _decide: decide, _regionsOf: regionsOf, _eventPlan: eventPlan, _eventLine: eventLine, _step: step, _info: info,
     _unload() { unloaded = true; loopTimer?.(); loopTimer = null; if (mounted) unmountUi(); },
   };
 

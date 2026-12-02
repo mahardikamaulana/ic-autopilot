@@ -306,7 +306,7 @@ export function createRetailBoard(cp, core, F) {
     const shelf = f.storeGroup?.assortment ?? [];
     const byUnit = (a, b) => (f.rival && qRank(a, b)) || b.unit - a.unit;
     return [...new Set([...f.goods.filter(planned), ...(f.keep ?? f.goods.filter(f.eligible))])].filter((g) => !f.rival || rivalOk(f, g, shelf))
-      .sort((a, b) => (f.rival && qRank(a, b)) || planned(b) - planned(a) || byUnit(a, b)).slice(0, MAX_SHELVES).sort(byUnit);
+      .sort((a, b) => (f.rival && qRank(a, b)) || planned(b) - planned(a) || byUnit(a, b)).slice(0, f.maxShelves ?? MAX_SHELVES).sort(byUnit);
   }
 
   function storeGate(v, ctx, f, out) {

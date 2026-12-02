@@ -465,21 +465,26 @@ const FIN = () => ({ finished: true, E: [] });
     } finally { F.unload(); }
   });
 
-  await t('xeraphire lategame: supplyChain default scales Truck chain post-Refinery; maxCash and allTech modes work', () => {
+  await t('xeraphire lategame: achievements default drives Car Vertical Integration; supplyChain, maxCash and allTech modes work', () => {
     globalThis.localStorage = F.mem();
     try {
       const { cp: xp } = F.load(['cp-lab', 'cp-cadence', 'cp-endgame']);
-      assert.strictEqual(xp.cfg.lategameGoal, 'supplyChain');
+      assert.strictEqual(xp.cfg.lategameGoal, 'achievements');
       const st = endCorp();
       st.unlocked_buildings = CAT.buildings.map((b) => b.id);
       for (const it of CAT.items) st.stock[0][it.id] = 1e6;
+      const rAch = xp._endgame.endgameDecide(view(xp, st), F.ctxOf(), FIN());
+      assert.ok(rAch.readout.scale, 'achievements goal delegates to Car scaleDecide for #26 Vertical Integration');
+      assert.strictEqual(rAch.readout.scale.product, 'Car');
+
+      xp.importCfg({ lategameGoal: 'supplyChain' });
       const rScale = xp._endgame.endgameDecide(view(xp, st), F.ctxOf(), FIN());
       assert.ok(rScale.readout.scale, 'supplyChain goal delegates to scaleDecide');
-      assert.strictEqual(rScale.readout.scale.product, 'Truck');
+      assert.strictEqual(rScale.readout.scale.product, 'Car');
 
       xp.importCfg({ lategameGoal: 'maxCash' });
       const rCash = xp._endgame.endgameDecide(view(xp, st), F.ctxOf(), FIN());
-      assert.ok(!rCash.readout.scale, 'maxCash does not build Truck scale chain');
+      assert.ok(!rCash.readout.scale, 'maxCash does not build Car scale chain');
       assert.strictEqual(rCash.readout.lategame.goal, 'maxCash');
       assert.strictEqual(rCash.action?.steps.find((s) => s.msg.type === 'EditLayout')?.msg.recipe, Rc('Pump Crude Oil'));
 
@@ -488,6 +493,89 @@ const FIN = () => ({ finished: true, E: [] });
       const rTech = xp._endgame.endgameDecide(view(xp, st), F.ctxOf(), FIN());
       assert.strictEqual(rTech.action?.steps[0].msg.type, 'StartTech');
       assert.strictEqual(rTech.action?.steps[0].msg.building, B('Well'));
+    } finally { F.unload(); }
+  });
+
+  await t('achievements module & helpers: unlockedSet, missingGoods, courier #9, allPoints #24, masterRefiner #13, qualityControl #27, power #22/#23, collector #18-#20', () => {
+    globalThis.localStorage = F.mem();
+    try {
+      const { core, cp: xp } = F.load(['cp-lab', 'cp-cadence', 'cp-endgame']);
+      assert.deepStrictEqual([...core.achievements.unlockedSet({ achievements: [1, { id: 2 }, 5] })], [1, 2, 5]);
+      assert.deepStrictEqual([...core.achievements.unlockedSet({ achievements: { 1: true, 3: 17000, 4: false } })], [1, 3]);
+      assert.strictEqual(core.achievements.isUnlocked({ achievements: [13] }, 13), true);
+
+      // #9 Heavy Courier: UpgradeCourier capacity when Dispatch Office + Fuel ready
+      const st9 = endCorp();
+      st9.achievements = [];
+      st9.groups[920] = { building: B('Dispatch Office'), region: 0, count: 1, recipe: null };
+      st9.courier_levels = { capacity: 2, turnaround: 0 };
+      st9.stock[0][I('Fuel')] = 1000;
+      const r9 = xp._endgame.courierAchStep(view(xp, st9));
+      assert.deepStrictEqual(r9.action.steps[0].msg, { type: 'UpgradeCourier', track: 'capacity' });
+
+      // #24 All Points: TransferStock to each chartered non-home region
+      const st24 = endCorp();
+      st24.achievements = [];
+      st24.charters = { 1: 1, 2: 1, 3: 1 };
+      st24.courier_ready_at = 0;
+      st24.shipments = [{ region: 1, returning: false, amount: 1 }];
+      st24.stock[0][I('Wood')] = 50;
+      const r24 = xp._endgame.allPointsStep(view(xp, st24), F.ctxOf({ tick: 100 }));
+      assert.deepStrictEqual(r24.action.steps[0].msg, { type: 'TransferStock', from: 0, to: 2, item: I('Wood'), amount: 1, courier: true });
+
+      // #13 Master Refiner: resumes paused Refinery recipe
+      const st13 = endCorp();
+      st13.achievements = [12];
+      st13.unlocked_buildings.push(B('Refinery'));
+      st13.groups[925] = { building: B('Refinery'), region: 0, count: 1, recipe: Rc('Refine Fuel'), paused: true };
+      const r13 = xp._endgame.masterRefinerStep(view(xp, st13));
+      assert.deepStrictEqual(r13.action.steps[0].msg, { type: 'SetPaused', group: 925, paused: false });
+
+      // #27 Quality Control: pauses Retail Store selling q10 item until >= 1000 held, then resumes
+      const st27 = endCorp();
+      st27.achievements = [];
+      const bkId = I('Bookshelf'), bkRec = Rc('Make Bookshelf');
+      st27.recipes = { 2147483648: { id: 2147483648, building: B('Workshop'), inputs: [{ item: I('Planks'), amount: 10 }], outputs: [{ item: bkId, amount: 1 }], ticks: 600, quality: 10 } };
+      st27.groups[930] = { building: B('Workshop'), region: 0, count: 2, recipe: 2147483648 };
+      st27.groups[931] = { building: B('Retail Store'), region: 0, count: 1, recipe: null, assortment: [bkId], paused: false };
+      st27.stock[0][bkId] = 200;
+      const ctx27 = F.ctxOf();
+      const r27Pause = xp._endgame.qualityControlStep(view(xp, st27), ctx27);
+      assert.deepStrictEqual(r27Pause.action.steps[0].msg, { type: 'SetPaused', group: 931, paused: true });
+      st27.groups[931].paused = true;
+      r27Pause.action.steps[0].until(view(xp, st27));
+      st27.stock[0][bkId] = 1000;
+      const r27Resume = xp._endgame.qualityControlStep(view(xp, st27), ctx27);
+      assert.deepStrictEqual(r27Resume.action.steps[0].msg, { type: 'SetPaused', group: 931, paused: false });
+
+      // #22 Off the Grid: holds autoUtil and sets grid power to 0 MW when own gen covers >= 10 powered groups
+      const st22 = endCorp();
+      st22.achievements = [23];
+      st22.unlocked_buildings.push(B('Power Plant'));
+      st22.subscriptions = { 0: { power: 50 } };
+      for (let k = 0; k < 10; k++) st22.groups[940 + k] = { building: B('Workshop'), region: 0, count: 1, recipe: Rc('Make Bookshelf'), work: [{ recipe: Rc('Make Bookshelf'), runs: 1 }] };
+      st22.groups[955] = { building: B('Power Plant'), region: 0, count: 2, recipe: Rc('Burn Coal'), work: [{ recipe: Rc('Burn Coal'), runs: 4 }] };
+      const holds = [];
+      const r22 = xp._endgame.powerAchStep(view(xp, st22), F.ctxOf({ tick: 500, contracts: [], mods: { autoUtil: { holdPower: (reg, until) => holds.push([reg, until]) } } }));
+      assert.deepStrictEqual(holds, [[0, 1700]]);
+      assert.deepStrictEqual(r22.action.steps[0].msg, { type: 'SetSubscription', region: 0, utility: 'power', level: 0 });
+
+      // #18-#20 Collector (self-craft only, never buys from Exchange) using catalog-2026-11-30
+      const cat30 = require('fs').existsSync(require('path').join(__dirname, '..', '..', 'scripts', 'core-plan', 'catalog-2026-11-30.json'))
+        ? JSON.parse(require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'scripts', 'core-plan', 'catalog-2026-11-30.json'), 'utf8'))
+        : null;
+      if (cat30) {
+        const stCol = endCorp();
+        stCol.achievements = [];
+        stCol.unlocked_buildings = cat30.buildings.map((b) => b.id);
+        for (const it of cat30.items) stCol.stock[0][it.id] = 1000;
+        const grainId = cat30.items.find((i) => i.name === 'Grain').id;
+        stCol.stock[0][grainId] = 0;
+        const rCol = xp._endgame.collectorStep(xp._view(stCol, cat30, []), F.ctxOf());
+        assert.ok(rCol?.action, 'collector crafts missing raw good');
+        assert.ok(rCol.action.steps.every((s) => !['FillOrder', 'PostOrder'].includes(s.msg.type)), 'self-craft only: no Exchange order messages');
+        assert.strictEqual(rCol.action.steps.find((s) => s.msg.type === 'BuyBuilding')?.msg.building, cat30.buildings.find((b) => b.name === 'Farm').id);
+      }
     } finally { F.unload(); }
   });
 

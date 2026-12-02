@@ -28,11 +28,12 @@ const XERAPHIRE_LATEGAME_NEVER = [
   'Bauxite', 'Aluminum Sheet', 'Light Frame', 'Machine Frame', 'Automated Frame', 'Steel Sheet', 'Crude Oil', 'Fuel', 'Rubber', 'Plastic',
   'Lithium', 'Lubricant', 'Paint', 'Bolt', 'Gear', 'Belt', 'Chain', 'Battery', 'Tire', 'Combustion Engine', 'Truck',
   'Silicon', 'Microchip', 'Circuit Board', 'Processor', 'Display', 'Server',
+  'Manifest Seal', 'Trade Secret', 'Lockwire',
 ];
 
 export const XERAPHIRE = {
   id: 'xeraphire', label: 'Xeraphire Plan',
-  desc: 'Early game (Phases 1-5), core game (Stages A-D), and lategame (Stages E-G): auto multi-region expansion, Drafting Bureau CD acceleration, Refinery & infrastructure, and Truck supply chain scaling.',
+  desc: 'Early game (Phases 1-5), core game (Stages A-D), and achievement-focused lategame (Stages E-G): auto multi-region expansion, Drafting Bureau CD acceleration, Refinery & infrastructure, Car Vertical Integration, self-craft Collector, and module/power/logistics achievements.',
   courier: 'balanced',
   transfers: {
     priority: 'fuelFirst',
@@ -213,7 +214,7 @@ export const XERAPHIRE = {
       stages: [
         { id: 'E', name: 'Multi-region & Refinery prep' },
         { id: 'F', name: 'Refinery & infrastructure' },
-        { id: 'G', name: 'Lategame supply chain' },
+        { id: 'G', name: 'Lategame achievements' },
       ],
       conditions: [
         { id: 'L1', name: 'multi-region chartered', type: 'charteredRegions', min: 2 },
@@ -332,7 +333,7 @@ export const XERAPHIRE = {
         },
         tables: {
           bankFor: 'Retail Store',
-          after: ['Oil Rig', 'Refinery', 'Chemical Plant', 'Power Plant', 'Battery Bank', 'Substation', 'Depot', 'Chip Fab', 'Data Center', 'Office'],
+          after: ['Oil Rig', 'Refinery', 'Chemical Plant', 'Power Plant', 'Solar Farm', 'Battery Bank', 'Substation', 'Depot', 'Chip Fab', 'Data Center', 'Office'],
           batchType: 'farm',
         },
       },
@@ -350,13 +351,16 @@ export const XERAPHIRE = {
       endgame: {
         order: 90, on: true,
         defaults: {
-          lategameGoal: 'supplyChain',
+          lategameGoal: 'achievements',
           draftingOn: true,
           draftingMaxBureaus: 2,
           draftingMinMd: 500000,
           draftingWiredKeep: 12,
           ownPowerMinMw: 150,
           supplyChainRegion: 0,
+          collectorOn: true,
+          qualityControlOn: true,
+          powerAchOn: true,
         },
         tables: {
           minesPerSmelter: 5, smelters: 1,
@@ -373,7 +377,7 @@ export const XERAPHIRE = {
               { recipe: 'Draft Wired Plans', frame: 'Wired Frame', keep: 12, mdCost: 1500 },
             ],
           },
-          infraUnlocks: ['Drafting Bureau', 'Refinery', 'Chemical Plant', 'Power Plant', 'Battery Bank', 'Substation', 'Depot', 'Chip Fab', 'Data Center', 'Office'],
+          infraUnlocks: ['Drafting Bureau', 'Refinery', 'Chemical Plant', 'Power Plant', 'Solar Farm', 'Battery Bank', 'Substation', 'Depot', 'Chip Fab', 'Data Center', 'Office'],
           petrochem: [
             { b: 'Oil Rig', r: 'Pump Crude Oil', min: 2, floor: { key: 'mineX3', label: 'x3 merge floor', rate: 3 } },
             { b: 'Refinery', r: 'Refine Fuel', min: 1 },
@@ -381,8 +385,8 @@ export const XERAPHIRE = {
             { b: 'Refinery', r: 'Refine Rubber', min: 1 },
           ],
           scale: {
-            product: 'Truck',
-            recipe: 'Assemble Truck',
+            product: 'Car',
+            recipe: 'Assemble Car',
             unlocks: ['Chemical Plant', 'Refinery'],
             floors: {
               'Lumber Camp': { key: 'mineX3', label: 'x3 merge floor', rate: 3 },

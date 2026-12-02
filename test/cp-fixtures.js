@@ -104,6 +104,31 @@ function world(st, deals = cottonBidDeals(), { ignore = [], catalog = board.cata
         st.layouts[m.recipe] = { cells: m.cells, fx: { rate: 5 }, bom: Object.entries(bom).map(([item, amount]) => ({ item: +item, amount })) };
         break;
       }
+      case 'BuyHqLevel': {
+        st.hq ??= { bought: 0, nodes: {} };
+        const xp = cat.hq_xp ?? [];
+        const b = st.hq.bought ?? 0;
+        if (b < 98 && b + 1 < xp.length) {
+          const cost = (xp[b + 1] - xp[b]) * 10000;
+          if ((st.items[MONEY] ?? 0) >= cost) { st.items[MONEY] -= cost; st.hq.bought = b + 1; }
+        }
+        break;
+      }
+      case 'PickHqNode': {
+        st.hq ??= { bought: 0, nodes: {} };
+        st.hq.nodes ??= {};
+        const t = (cat.hq ?? []).find((x) => x.id === m.chain);
+        if (t) {
+          const cur = st.hq.nodes[m.chain] ?? 0;
+          if (cur < (t.costs?.length ?? 0)) st.hq.nodes[m.chain] = cur + 1;
+        }
+        break;
+      }
+      case 'TuneModule': {
+        const d = st.module_defs?.[m.module] ?? st.module_defs?.[String(m.module)];
+        if (d?.tunable && ['b', 'r', 'g', 'y'].includes(m.color)) d.sides = m.color.repeat(6);
+        break;
+      }
       default: break;
     }
   }
@@ -133,7 +158,7 @@ const mem = (disk = {}) => ({ getItem: (k) => disk[k] ?? null, setItem: (k, v) =
 const fastPacer = () => ({ beforeCommand: async () => {}, noteConfirm() {}, noteResult() {} });
 
 function clean() {
-  for (const k of ['autoCourier', 'autoModules', 'moduleWatch', 'autoUtil', 'autoTransfer', 'autoWithdraw', 'autoSell', 'labRunner', 'cdFarm', 'keepOnline', 'corePlan', 'earlyGame', 'idleCore']) {
+  for (const k of ['autoHq', 'autoCourier', 'autoModules', 'moduleWatch', 'autoUtil', 'autoTransfer', 'autoWithdraw', 'autoSell', 'labRunner', 'cdFarm', 'keepOnline', 'corePlan', 'earlyGame', 'idleCore']) {
     globalThis[k]?._unload?.();
     globalThis[k] = undefined;
   }
@@ -151,6 +176,7 @@ const FEATURE_BOOT = {
   'module-watch': (c) => require('../src/features/module-watch.js').createModuleWatch(c),
   'auto-modules': (c) => require('../src/features/auto-modules.js').createAutoModules(c),
   'auto-courier': (c) => require('../src/features/auto-courier.js').createAutoCourier(c),
+  'auto-hq': (c) => require('../src/features/auto-hq.js').createAutoHq(c),
 };
 function load(modules = []) {
   clean();

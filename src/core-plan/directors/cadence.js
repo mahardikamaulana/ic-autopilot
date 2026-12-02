@@ -18,7 +18,8 @@ export function registerCadenceDirectors(cp, core) {
   const unit = (d) => d.price / Math.max(1, d.amount);
   const stockOf = (v, i) => v.st.stock?.[REGION]?.[i] ?? v.st.items?.[i] ?? 0;
   const itemName = (v, i) => v.C.items[i]?.name ?? 'item ' + i;
-  const neverIds = (v, out) => new Set((out?.finished || out?.stage === 'END' || v.unlocked('Refinery') ? [...NEVER, ...LATEGAME_NEVER] : NEVER).map((n) => v.idI(n)).filter((i) => i != null));
+  const RARE_NEVER = ['Manifest Seal', 'Trade Secret', 'Lockwire'];
+  const neverIds = (v, out) => new Set([...(out?.finished || out?.stage === 'END' || v.unlocked('Refinery') ? [...NEVER, ...LATEGAME_NEVER] : NEVER), ...RARE_NEVER].map((n) => v.idI(n)).filter((i) => i != null));
 
   function activeFills(v, ctx) {
     const t = tickOf(v, ctx), board = deals(ctx);
@@ -58,10 +59,13 @@ export function registerCadenceDirectors(cp, core) {
     return k;
   };
 
-  function keepLine(v, rule, item, use = consumption(v)) {
+  function keepLine(v, rule, item, use = consumption(v), out = null) {
     const kit = kitOf(v, nextBuilds(v, rule, cfg.sellKitBuilds))[item] ?? 0;
     const target = TARGETS.find(([n]) => v.idI(n) === item)?.[1] ?? 0;
-    return Math.ceil(Math.max(2 * kit, cfg.sellKeepHours * (use[item] ?? 0), target));
+    const lgKeep = (out?.finished === true || out?.stage === 'END' || v.unlocked('Refinery'))
+      && !core.achievements?.isUnlocked?.(v.st, 20)
+      && (v.catalog?.goods?.all ?? []).includes(item) ? 1 : 0;
+    return Math.ceil(Math.max(2 * kit, cfg.sellKeepHours * (use[item] ?? 0), target, lgKeep));
   }
 
   const storeItems = (v) => [...new Set(v.groups.filter((g) => g.building === v.idB('Retail Store')).flatMap((g) => g.assortment ?? []))];
@@ -90,7 +94,7 @@ export function registerCadenceDirectors(cp, core) {
     const expired = (f) => f.left != null && f.left <= 0;
     const ours = fills.filter((f) => f.mine), oursDone = (f) => !f.bid || expired(f) || f.left <= rearm;
     for (const f of ours.filter((x) => x.mine.mode === 'surplus' && !oursDone(x))) {
-      const it = f.mine.item, spare = stockOf(v, it) - keepLine(v, out.rule, it, use);
+      const it = f.mine.item, spare = stockOf(v, it) - keepLine(v, out.rule, it, use, out);
       if (spare > 0 && !use[it] && !never.has(it)) continue;
       const why = never.has(it) || use[it] ? 'engine input now' : 'at the keep line';
       return {
@@ -146,7 +150,7 @@ export function registerCadenceDirectors(cp, core) {
       if (it.category === 'Raw') return 'raw';
       if (/ Sheet$/.test(it.name)) return 'sheet';
       const g = rf?.share != null && storeItems(v).includes(i) ? rf.goods?.find((x) => x.id === i) : null;
-      if (g) { const dem = cp._retail.demandH(g, rf.share); if (g.outTick * TPH >= dem && g.stock >= cfg.sellSaturatedHours * dem) return 'saturated shelf'; }
+      if (g) { const dem = cp._retail.demandH(g, rf.share, rf.demandMult ?? 1); if (g.outTick * TPH >= dem && g.stock >= cfg.sellSaturatedHours * dem) return 'saturated shelf'; }
       return null;
     };
     const best = {};
@@ -157,7 +161,7 @@ export function registerCadenceDirectors(cp, core) {
     }
     const out2 = [];
     for (const d of Object.values(best)) {
-      const keep = keepLine(v, out?.rule, d.item, use), load = Math.floor(COURIER_CU / Math.max(1, v.C.items[d.item]?.cargo_weight || 1));
+      const keep = keepLine(v, out?.rule, d.item, use, out), load = Math.floor(COURIER_CU / Math.max(1, v.C.items[d.item]?.cargo_weight || 1));
       const spare = stockOf(v, d.item) - keep;
       if (spare < load) continue;
       out2.push({ deal: d.id, item: d.item, name: itemName(v, d.item), kind: kind(d.item), keep, spare, unit: unit(d), value: spare * unit(d) });
@@ -178,7 +182,7 @@ export function registerCadenceDirectors(cp, core) {
           },
         };
       }
-      const keep = keepLine(v, out?.rule, j.item, use), had = j.keep ?? 0;
+      const keep = keepLine(v, out?.rule, j.item, use, out), had = j.keep ?? 0;
       if (keep > Math.ceil(had * 1.02)) {
         return {
           action: {

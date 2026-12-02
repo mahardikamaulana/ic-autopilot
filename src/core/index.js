@@ -16,6 +16,8 @@ import { createMeasure, createPacerFactory } from './pacer.js';
 import { createPlanner } from './planner.js';
 import { retailAlloc } from './retail-alloc.js';
 import * as coreMath from './math.js';
+import * as achievements from './achievements.js';
+import * as hq from './hq.js';
 
 export function createCore() {
   const W = typeof window !== 'undefined' ? window : globalThis;
@@ -102,6 +104,8 @@ export function createCore() {
     missingFields: config.missingFields,
     modules: { modId, usedCells, fleetCells, freeModules },
     plans,
+    achievements,
+    hq,
     courier,
     REGION_NAMES,
     regionName,

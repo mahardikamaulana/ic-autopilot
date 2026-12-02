@@ -3,6 +3,7 @@ export function registerEndgameDirector(cp, core) {
   const TARGETS = cp._cadence?.TARGETS;
   if (!TARGETS) throw new Error('cp-cadence did not load');
   const REGION = 0, ACRE_CAP = 360;
+  const acreCapOf = (v) => core.hq?.acreCap?.(v?.st, 0, v?.catalog) ?? ACRE_CAP;
   const ET = core.plans.current().core.directors.endgame.tables;
   const MINES_PER_SMELTER = ET.minesPerSmelter, SMELTERS = ET.smelters;
   const CHAIN = ET.chain;
@@ -19,7 +20,8 @@ export function registerEndgameDirector(cp, core) {
   function buyStep(v, ctx, bn, r, label) {
     const b = v.idB(bn), bd = v.bld(b);
     const acres = Math.max(0, cfg.bufferAcres + bd.acres - v.freeAcres);
-    if (v.acresOwned + acres > ACRE_CAP) return { wait: label + ': no free acre and Heartland is at its cap (' + ACRE_CAP + ' acres)' };
+    const cap = acreCapOf(v);
+    if (v.acresOwned + acres > cap) return { wait: label + ': no free acre and Heartland is at its cap (' + cap + ' acres)' };
     let land = 0;
     for (let i = 0; i < acres; i++) land += cp._acrePriceCents(v.landBought + i);
     const need = {};
@@ -113,10 +115,10 @@ export function registerEndgameDirector(cp, core) {
     };
   }
 
-  function solveChain(v, targetRate = 1) {
+  function solveChain(v, targetRate = 1, recipeName = ET.scale?.recipe) {
     const sc = ET.scale;
-    if (!sc) return [];
-    const rootId = v.idR(sc.recipe);
+    if (!recipeName) return [];
+    const rootId = v.idR(recipeName);
     const rootR = rootId != null ? v.C.recipes[rootId] : null;
     if (!rootR) return [];
     const makerOf = {};
@@ -151,7 +153,7 @@ export function registerEndgameDirector(cp, core) {
       const rn = r.name;
       const qtyPerHr = demand[itemId] ?? 0;
       const outAmt = r.outputs.find((o) => o.item === itemId)?.amount || 1;
-      const floorSpec = sc.floors?.[rn] ?? sc.floors?.[bn] ?? null;
+      const floorSpec = sc?.floors?.[rn] ?? sc?.floors?.[bn] ?? null;
       const rate = v.st.layouts?.[r.id]?.fx?.rate ?? floorSpec?.rate ?? 1;
       const perBldH = (7200 / r.ticks) * outAmt * rate;
       const want = Math.max(1, Math.ceil(qtyPerHr / perBldH - 1e-9));
@@ -176,12 +178,13 @@ export function registerEndgameDirector(cp, core) {
   }
 
   function maxTier(v) {
+    const cap = acreCapOf(v);
     let best = 1;
     for (let t = 1; t <= 50; t++) {
       const nodes = solveChain(v, t);
       if (!nodes.length) break;
       const needAcres = nodes.reduce((a, n) => a + n.acres, 0) + fixedNonChainAcres(v, nodes);
-      if (needAcres <= ACRE_CAP - cfg.bufferAcres) best = t;
+      if (needAcres <= cap - cfg.bufferAcres) best = t;
       else break;
     }
     return best;
@@ -228,7 +231,7 @@ export function registerEndgameDirector(cp, core) {
         },
       };
     }
-    return { wait: 'Heartland at cap (' + ACRE_CAP + ' acres): need ' + needAcres + ' acre(s) and no reclaimable buildings left' };
+    return { wait: 'Heartland at cap (' + acreCapOf(v) + ' acres): need ' + needAcres + ' acre(s) and no reclaimable buildings left' };
   }
 
   function ensureNodeStep(v, ctx, node, reclaimRecipes, nodes) {
@@ -265,7 +268,7 @@ export function registerEndgameDirector(cp, core) {
       };
     }
     const acresShort = Math.max(0, cfg.bufferAcres + v.bld(node.b).acres - v.freeAcres);
-    if (v.acresOwned + acresShort > ACRE_CAP) return reclaimStep(v, acresShort, nodes, reclaimRecipes);
+    if (v.acresOwned + acresShort > acreCapOf(v)) return reclaimStep(v, acresShort, nodes, reclaimRecipes);
     return buyStep(v, ctx, node.bn, node.r, label);
   }
 
@@ -304,7 +307,7 @@ export function registerEndgameDirector(cp, core) {
       if (have < s.min) fixedAcres += (s.min - have) * (v.bld(sb).acres ?? 1);
     }
 
-    const usableAcres = Math.max(0, ACRE_CAP - cfg.bufferAcres - fixedAcres);
+    const usableAcres = Math.max(0, acreCapOf(v) - cfg.bufferAcres - fixedAcres);
     const plantAcres = v.bld(plantB).acres ?? 3, fuelAcres = v.bld(fuelB).acres ?? 2;
     let maxPlants = 0, maxMines = 0;
     for (let p = 1; p <= 200; p++) {
@@ -512,7 +515,7 @@ export function registerEndgameDirector(cp, core) {
         };
       }
       const acresShort = Math.max(0, cfg.bufferAcres + v.bld(node.b).acres - v.freeAcres);
-      if (v.acresOwned + acresShort > ACRE_CAP) return { ...reclaimStep(v, acresShort, nodes), readout };
+      if (v.acresOwned + acresShort > acreCapOf(v)) return { ...reclaimStep(v, acresShort, nodes), readout };
       return { ...buyStep(v, ctx, node.bn, node.r, label), readout };
     }
 
@@ -627,16 +630,233 @@ export function registerEndgameDirector(cp, core) {
     return rPlant?.action ? rPlant : null;
   }
 
+  function achDone(v, id) {
+    if (core.achievements?.isUnlocked?.(v.st, id)) return true;
+    if (v.st.achievements != null) return false;
+    if (id === 9) return (Number(v.st.courier_levels?.capacity) || 0) >= 8;
+    if (id === 12) return v.unlocked('Refinery');
+    if (id === 16) return v.money >= 1e11;
+    if (id === 26) {
+      const nodes = solveChain(v, 1, 'Assemble Car');
+      return nodes.length > 0 && nodes.every((n) => n.have >= n.want);
+    }
+    return false;
+  }
+
+  function masterRefinerStep(v) {
+    if (!v.unlocked('Refinery') || achDone(v, 13)) return null;
+    const req = [
+      { b: 'Oil Rig', r: 'Pump Crude Oil', min: 2, floor: { key: 'mineX3', label: 'x3 merge floor', rate: 3 } },
+      { b: 'Refinery', r: 'Refine Fuel', min: 1 },
+      { b: 'Refinery', r: 'Crack Plastic', min: 1 },
+      { b: 'Refinery', r: 'Refine Rubber', min: 1 },
+    ];
+    for (const p of req) {
+      const b = v.idB(p.b), rId = v.idR(p.r);
+      const paused = b != null && rId != null ? v.groups.find((g) => g.building === b && g.recipe === rId && g.count > 0 && g.paused) : null;
+      if (paused) {
+        return {
+          action: {
+            id: 'eg:ach13:resume:' + paused.id,
+            text: 'endgame (#13 Master Refiner): resume ' + p.b + ' (' + p.r + ')',
+            steps: [{ msg: { type: 'SetPaused', group: paused.id, paused: false }, until: (x) => !x.groups.find((y) => y.id === paused.id)?.paused }],
+          },
+        };
+      }
+    }
+    return null;
+  }
+
+  function qualityControlStep(v, ctx) {
+    const m = ctx.mem?.('endgame');
+    const pausedStoreId = m?.get?.().qcPausedStore;
+    const resumeStore = (why) => {
+      if (pausedStoreId == null) return null;
+      const sg = v.groups.find((g) => g.id === pausedStoreId);
+      if (!sg || !sg.paused) { m?.set({ qcPausedStore: null }); return null; }
+      return {
+        action: {
+          id: 'eg:qc:resume:' + sg.id,
+          text: 'endgame (#27 Quality Control): resume Retail Store (' + why + ')',
+          steps: [{ msg: { type: 'SetPaused', group: sg.id, paused: false }, until: (x) => { const ok = !x.groups.find((y) => y.id === sg.id)?.paused; if (ok) m?.set({ qcPausedStore: null }); return ok; } }],
+        },
+      };
+    };
+    if (cfg.qualityControlOn === false || achDone(v, 27)) return resumeStore('done');
+    const q10 = v.groups.find((g) => g.count > 0 && !g.paused && (v.st.recipes?.[g.process ?? g.recipe]?.quality ?? 0) >= 10);
+    if (!q10) return resumeStore('no q10 group');
+    const rc = v.st.recipes?.[q10.process ?? q10.recipe] ?? v.C.recipes[q10.recipe];
+    const itemId = rc?.outputs?.[0]?.item;
+    if (itemId == null) return resumeStore('no item');
+    if (stockOf(v, itemId) >= 1000) return resumeStore('1,000 q10 held');
+    const storeB = v.idB('Retail Store');
+    const store = storeB != null ? v.groups.find((g) => g.building === storeB && g.count > 0 && !g.paused && (g.assortment ?? []).includes(itemId)) : null;
+    if (store) {
+      return {
+        action: {
+          id: 'eg:qc:pause:' + store.id,
+          text: 'endgame (#27 Quality Control): pause Retail Store until 1,000 ' + itemName(v, itemId) + ' (q10) held',
+          steps: [{ msg: { type: 'SetPaused', group: store.id, paused: true }, until: (x) => { const ok = !!x.groups.find((y) => y.id === store.id)?.paused; if (ok) m?.set({ qcPausedStore: store.id }); return ok; } }],
+        },
+      };
+    }
+    return null;
+  }
+
+  function courierAchStep(v) {
+    if (achDone(v, 9) || v.owned('Dispatch Office') < 1) return null;
+    const lv = Number(v.st.courier_levels?.capacity) || 0;
+    if (lv >= 8) return null;
+    const cost = core.courierUpgradeFuelCost?.(lv) ?? 150;
+    if (v.has('Fuel') < cost + 50) return null;
+    return {
+      action: {
+        id: 'eg:ach9:courier:' + lv,
+        text: 'endgame (#9 Heavy Courier): upgrade courier capacity to lv ' + (lv + 1) + ' (' + cost + ' Fuel)',
+        steps: [{ msg: { type: 'UpgradeCourier', track: 'capacity' }, until: (x) => (Number(x.st.courier_levels?.capacity) || 0) > lv }],
+      },
+    };
+  }
+
+  function allPointsStep(v, ctx) {
+    if (achDone(v, 24)) return null;
+    if (![1, 2, 3].every((r) => (v.st.charters?.[r] ?? 0) > 0)) return null;
+    const tick = ctx.tick ?? 0;
+    if ((v.st.courier_ready_at ?? 0) > tick) return null;
+    const active = new Set((v.st.shipments ?? []).filter((s) => !s.returning && s.amount > 0).map((s) => s.region));
+    const miss = [1, 2, 3].filter((r) => !active.has(r));
+    if (!miss.length || active.size >= 3) return null;
+    const wood = v.idI('Wood');
+    if (wood == null || stockOf(v, wood) < 10) return null;
+    const to = miss[0];
+    return {
+      action: {
+        id: 'eg:ach24:ship:' + to,
+        text: 'endgame (#24 All Points): send 1 Wood to region ' + to,
+        steps: [{ msg: { type: 'TransferStock', from: 0, to, item: wood, amount: 1, courier: true }, until: (x) => (x.st.shipments ?? []).some((s) => s.region === to && !s.returning && s.amount > 0) }],
+      },
+    };
+  }
+
+  function powerAchStep(v, ctx) {
+    if (cfg.powerAchOn === false) return null;
+    const au = ctx.mods?.autoUtil;
+    const tick = ctx.tick ?? 0;
+    const dropGrid = (holdTicks, label) => {
+      if ((v.st.subscriptions?.[0]?.power ?? 0) <= 0) return null;
+      const hasBuyer = (ctx.contracts ?? []).some((c) => c.utility === 'power' && c.region === 0 && c.state === 'Active' && c.buyer === v.st.ssi?.corp_id);
+      if (hasBuyer) return null;
+      au?.holdPower?.(0, tick + holdTicks);
+      return {
+        action: {
+          id: 'eg:ach:grid0:' + label,
+          text: 'endgame (' + label + '): set Heartland grid power to 0 MW',
+          steps: [{ msg: { type: 'SetSubscription', region: 0, utility: 'power', level: 0 }, until: (x) => (x.st.subscriptions?.[0]?.power ?? 0) === 0 }],
+        },
+      };
+    };
+
+    if (!achDone(v, 22) && v.unlocked('Power Plant')) {
+      const powered = v.groups.filter((g) => g.count > 0 && !g.paused && (v.bld(g.building).draws?.power ?? 0) > 0).length;
+      const pm = core.powerMeasure('power', 0, v.st, v.catalog, tick, ctx.contracts ?? []);
+      if (powered >= 10 && pm.gen >= pm.load && pm.load > 0) {
+        const d = dropGrid(1200, '#22 Off the Grid');
+        if (d) return d;
+      }
+    }
+    if (!achDone(v, 23) && v.unlocked('Solar Farm') && v.unlocked('Battery Bank')) {
+      const rSolar = buildStep(v, ctx, 'Solar Farm', 'Harvest Sun', 1);
+      if (rSolar?.action) return rSolar;
+      const bb = v.idB('Battery Bank');
+      if (bb != null && v.owned('Battery Bank') < 2) {
+        const bd = v.bld(bb), acres = Math.max(0, cfg.bufferAcres + bd.acres - v.freeAcres);
+        const lack = (bd.build_items ?? []).filter((i) => stockOf(v, i.item) < i.amount);
+        if (!lack.length && v.acresOwned + acres <= acreCapOf(v)) {
+          const price = core.planner.price(bd.cost, v.ownedAll('Battery Bank'), 0);
+          let land = 0; for (let i = 0; i < acres; i++) land += cp._acrePriceCents(v.landBought + i);
+          if (v.money >= (ctx.floorCents ?? 0) + land + price) {
+            const p0 = v.pool[bb] ?? 0, l0 = v.landBought, steps = [];
+            if (acres) steps.push({ msg: { type: 'BuyLand', amount: acres, region: REGION }, until: (x) => x.landBought >= l0 + acres });
+            steps.push({ msg: { type: 'BuyBuilding', building: bb, amount: 1, region: REGION }, until: (x) => (x.pool[bb] ?? 0) >= p0 + 1 });
+            return { action: { id: 'eg:buy:Battery Bank:' + v.owned('Battery Bank'), text: 'endgame (#23 Night Shift): buy Battery Bank', steps, hold: true } };
+          }
+        }
+      }
+      const pm = core.powerMeasure('power', 0, v.st, v.catalog, tick, ctx.contracts ?? []);
+      const stored = v.st.stored?.[0]?.power ?? 0;
+      if (v.owned('Solar Farm') >= 1 && v.owned('Battery Bank') >= 2 && pm.load > 0 && stored >= pm.load * 7200) {
+        const d = dropGrid(8000, '#23 Night Shift');
+        if (d) return d;
+      }
+    }
+    if (achDone(v, 22) && achDone(v, 23)) au?.clearHold?.(0);
+    return null;
+  }
+
+  function collectorStep(v, ctx) {
+    if (cfg.collectorOn === false || !v.catalog?.goods || achDone(v, 20)) return null;
+    const ach = core.achievements;
+    const missing = ['raw', 'consumer', 'all'].flatMap((s) => ach.missingGoods(v.st, v.catalog, s));
+    const seen = new Set();
+    const makerOf = {};
+    for (const r of Object.values(v.C.recipes)) {
+      const out = r.outputs?.[0]?.item;
+      if (out != null && makerOf[out] == null) makerOf[out] = r;
+    }
+    for (const id of missing) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const r = makerOf[id];
+      if (!r) continue;
+      const nodes = solveChain(v, 1, r.name);
+      for (const n of nodes) {
+        if (!v.unlocked(n.bn)) {
+          const t = v.N.techs.find((x) => x.building === n.b);
+          const preOk = !t?.requires || !!v.st.unlocked_buildings?.includes(t.requires);
+          const tr = techStep(v, n.bn, n.b, t, t?.cost ?? 0, preOk);
+          return tr.action ? tr : null;
+        }
+        const needStock = n.itemId === id ? 1 : 0;
+        if (n.have >= 1 && (needStock === 0 || ach.totalStock(v.st, n.itemId) >= 1)) continue;
+        const paused = v.groups.find((g) => g.building === n.b && g.recipe === n.r.id && g.count > 0 && g.paused);
+        if (paused) {
+          return {
+            action: {
+              id: 'eg:col:resume:' + paused.id,
+              text: 'endgame (Collector ' + itemName(v, id) + '): resume ' + n.bn + ' (' + n.rn + ')',
+              steps: [{ msg: { type: 'SetPaused', group: paused.id, paused: false }, until: (x) => !x.groups.find((y) => y.id === paused.id)?.paused }],
+            },
+          };
+        }
+        const bare = v.groups.find((g) => g.building === n.b && g.count > 0 && g.recipe == null && g.name === n.rn);
+        if (bare) return { action: setRecipe(v, bare, n.r) };
+        if (n.have >= 1) continue;
+        if ((v.pool[n.b] ?? 0) > 0) return ensureNodeStep(v, ctx, { ...n, want: 1 }, ET.scale?.reclaimRecipes, nodes);
+        const acresShort = Math.max(0, cfg.bufferAcres + v.bld(n.b).acres - v.freeAcres);
+        if (v.acresOwned + acresShort > acreCapOf(v)) return reclaimStep(v, acresShort, nodes);
+        return buyStep(v, ctx, n.bn, n.r, 'Collector: ' + n.bn + ' (' + n.rn + ')');
+      }
+    }
+    return null;
+  }
+
   function lategameDecide(v, ctx, out, checklist) {
-    const goal = cfg.lategameGoal ?? 'supplyChain';
+    const goal = cfg.lategameGoal ?? 'achievements';
     const drInfo = draftingInfo(v);
     const hasFuel = v.running('Refinery', 'Refine Fuel') > 0 && v.has('Fuel') >= 150;
     const courierMod = ctx.mods?.autoCourier;
+    const achSum = out.achievements ?? core.achievements?.summary?.(v.st, v.catalog) ?? null;
+    const hints = [];
+    if (!achDone(v, 14) || !achDone(v, 15)) hints.push('Module Watch: filter quirks >= 5 / mythic for #14/#15');
+    if (!achDone(v, 25) && v.owned('Dispatch Office') >= 1) hints.push('Dispatch Office: buy 24 h offline auto-ship before going offline (#25)');
+    if (!achDone(v, 8) && v.unlocked('Depot')) hints.push('Depot: max fleet speed for #8 Full Throttle');
     const lategame = {
       stage: out.lategameStage ?? (v.unlocked('Refinery') ? 'F' : 'E'),
       goal,
       drafting: !drInfo.enabled ? 'off' : drInfo.tier ? drInfo.tier.recipe : (drInfo.md < drInfo.minMd ? 'MD below reserve' : 'frames at reserve'),
       courier: hasFuel ? (courierMod?.conf?.on ? 'autoCourier on' : 'Fuel ready: enable autoCourier') : 'waiting for Fuel',
+      ...(achSum ? { achievements: achSum.unlocked + '/' + achSum.total } : {}),
+      ...(hints.length ? { hints } : {}),
     };
     const withLg = (res) => ({ ...res, readout: { ...(res.readout ?? {}), checklist, lategame } });
 
@@ -666,10 +886,44 @@ export function registerEndgameDirector(cp, core) {
     const resumeGate = gateStep(v, ctx, 'off');
     if (resumeGate) return withLg(resumeGate);
 
-    const allTechNames = goal === 'allTech'
-      ? [...v.N.techs].sort((a, b) => (a.cost ?? 0) - (b.cost ?? 0)).map((t) => v.C.buildings[t.building]?.name).filter(Boolean)
+    const allTechNames = goal === 'allTech' || (goal === 'achievements' && !achDone(v, 20))
+      ? [...(ET.infraUnlocks ?? []), ...[...v.N.techs].sort((a, b) => (a.cost ?? 0) - (b.cost ?? 0)).map((t) => v.C.buildings[t.building]?.name).filter(Boolean)]
       : (ET.infraUnlocks ?? []);
-    const needCd = allTechNames.some((n) => !v.unlocked(n));
+    const uniqTechs = [...new Set(allTechNames)];
+    const needCd = uniqTechs.some((n) => !v.unlocked(n));
+
+    if (goal === 'achievements') {
+      const rQc = qualityControlStep(v, ctx);
+      if (rQc) return withLg(rQc);
+      if (!v.unlocked('Chemical Plant')) {
+        const rChem = nextInfraTechStep(v, ['Chemical Plant'], true);
+        if (rChem?.action) return withLg(rChem);
+        const rDraft = draftingStep(v, ctx, needCd);
+        if (rDraft) return withLg(rDraft);
+        return withLg(rChem ?? { wait: 'Chemical Plant: waiting' });
+      }
+      const rInfra = nextInfraTechStep(v, uniqTechs, false);
+      if (rInfra) return withLg(rInfra);
+      const rDraft = draftingStep(v, ctx, needCd);
+      if (rDraft) return withLg(rDraft);
+      const rMr = masterRefinerStep(v);
+      if (rMr) return withLg(rMr);
+      const rCour = courierAchStep(v);
+      if (rCour) return withLg(rCour);
+      const rPts = allPointsStep(v, ctx);
+      if (rPts) return withLg(rPts);
+      if (!achDone(v, 26)) {
+        return withLg(scaleDecide(v, ctx, out, checklist));
+      }
+      const rPowAch = powerAchStep(v, ctx);
+      if (rPowAch) return withLg(rPowAch);
+      const rCol = collectorStep(v, ctx);
+      if (rCol) return withLg(rCol);
+      if (!achDone(v, 16)) {
+        return withLg({ wait: 'Lategame (achievements): banking cash to $1B for #16 Ten Figures' });
+      }
+      return withLg({ wait: 'Lategame (achievements): all automated achievements complete' });
+    }
 
     if (goal === 'supplyChain') {
       if (!v.unlocked('Chemical Plant')) {
@@ -686,7 +940,7 @@ export function registerEndgameDirector(cp, core) {
       return withLg(scaleDecide(v, ctx, out, checklist));
     }
 
-    const rTech = nextInfraTechStep(v, allTechNames, false);
+    const rTech = nextInfraTechStep(v, uniqTechs, false);
     if (rTech) return withLg(rTech);
 
     for (const p of ET.petrochem ?? []) {
@@ -702,7 +956,7 @@ export function registerEndgameDirector(cp, core) {
     if (rPow) return withLg(rPow);
 
     if (goal === 'allTech' && needCd) {
-      const waitTech = nextInfraTechStep(v, allTechNames, true);
+      const waitTech = nextInfraTechStep(v, uniqTechs, true);
       if (waitTech) return withLg(waitTech);
     }
     return withLg({ wait: 'Lategame (' + goal + ') steady: infrastructure and petrochem online' });
@@ -752,5 +1006,5 @@ export function registerEndgameDirector(cp, core) {
     whenOff: (v, ctx) => gateStep(v, ctx, 'off'),
     duties: () => [{ duty: 'endgame: Drafting Bureau, Refinery & infrastructure, petrochem, and supply chain scaling', owner: 'Core plan', done: cfg.dir_endgame === true }],
   });
-  cp._endgame = { endgameDecide, gateStep, egContext, CHAIN, MINES_PER_SMELTER, solveChain, maxTier, reclaimStep, scaleDecide, powerGridPlan, powerGridDecide, draftingStep, ownPowerStep, lategameDecide };
+  cp._endgame = { endgameDecide, gateStep, egContext, CHAIN, MINES_PER_SMELTER, solveChain, maxTier, reclaimStep, scaleDecide, powerGridPlan, powerGridDecide, draftingStep, ownPowerStep, lategameDecide, masterRefinerStep, qualityControlStep, courierAchStep, allPointsStep, powerAchStep, collectorStep };
 }

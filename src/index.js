@@ -10,6 +10,7 @@ import { createKeepOnline } from './features/keep-online.js';
 import { createModuleWatch } from './features/module-watch.js';
 import { createAutoModules } from './features/auto-modules.js';
 import { createAutoCourier } from './features/auto-courier.js';
+import { createAutoHq } from './features/auto-hq.js';
 import { createCorePlan } from './core-plan/index.js';
 import { DIRECTOR_BOOT } from './core-plan/directors/index.js';
 import { createEarlyGame } from './autopilot/index.js';
@@ -40,6 +41,7 @@ boot('keep-online', () => createKeepOnline(core));
 const mw = boot('module watch', () => createModuleWatch(core));
 boot('Auto modules', () => createAutoModules(core, mw));
 boot('Auto courier', () => createAutoCourier(core));
+boot('Auto HQ', () => createAutoHq(core));
 
 const cp = boot('Core plan', () => createCorePlan(core));
 for (const [name, reg] of Object.entries(DIRECTOR_BOOT)) {

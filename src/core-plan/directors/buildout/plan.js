@@ -151,7 +151,7 @@ export function createBuildoutPlan(cp, core, cfg) {
 
   function buildableWs(v, ctx, e, rule) {
     const bd = v.bld(e.id.ws), addBill = cp._billNeed(v, bd.draws?.power ?? 0) - cp._billNeed(v, 0);
-    const cap = conversionStage(v) && rule ? Math.min(rule.lastAcre, ACRE_CAP) : v.acresOwned;
+    const cap = conversionStage(v) && rule ? Math.min(rule.lastAcre, core.hq?.acreCap?.(v.st, 0, v.catalog) ?? ACRE_CAP) : v.acresOwned;
     let cash = v.money - (ctx.floorCents ?? 0) - cp._billNeed(v, 0), free = Math.max(0, v.freeAcres - cfg.bufferAcres), bought = 0, n = 0;
     for (; n < 100; n++) {
       const lack = Math.max(0, bd.acres - free);
@@ -234,19 +234,20 @@ export function createBuildoutPlan(cp, core, cfg) {
       if (m && (burn !== !!mm.burn || from !== (mm.burnFrom ?? null))) m.set({ burn, burnFrom: from });
       const maxUse = Math.max(...FURN.map(([k]) => e.wsPlanksH(e.R[k])));
       const wsOwned = FURN.reduce((a, [k]) => a + e.furnRun[k], 0) + spare + e.ownPool(e.id.ws), stores = { [REGION]: v.owned('Retail Store') };
+      const maxShelves = core.hq?.maxShelves?.(v.st, MAX_SHELVES, v.catalog) ?? MAX_SHELVES;
       al = ra({
         goods, supply: { Planks: supply }, stock: { Planks: burn ? from : 0 }, reserve: { Planks: reserve },
         workshops: { owned: wsOwned, buildable: buildableWs(v, ctx, e, rule) },
-        stores, cfg: { stockBurnHours: cfg.stockBurnHours, moveGainPct: cfg.moveGainPct, maxShelves: MAX_SHELVES, curSlack: burn ? { Planks: maxUse } : {} },
+        stores, cfg: { stockBurnHours: cfg.stockBurnHours, moveGainPct: cfg.moveGainPct, maxShelves, curSlack: burn ? { Planks: maxUse } : {} },
       });
-      const free = ra({ goods, supply: { Planks: (wsOwned + 1) * maxUse * 10 }, workshops: { owned: wsOwned, buildable: 0 }, stores, cfg: { maxShelves: MAX_SHELVES, moveGainPct: cfg.moveGainPct } });
+      const free = ra({ goods, supply: { Planks: (wsOwned + 1) * maxUse * 10 }, workshops: { owned: wsOwned, buildable: 0 }, stores, cfg: { maxShelves, moveGainPct: cfg.moveGainPct } });
       const best = goods.filter((g) => g.floorOk && g.unitsPerWorkshopHour > 0).sort((a, b) => b.unitCents * b.unitsPerWorkshopHour - a.unitCents * a.unitsPerWorkshopHour)[0];
       Object.assign(al, {
         byKey: Object.fromEntries(FURN.map(([k, n]) => [k, al.alloc[v.idI(n)] ?? 0])),
         extra: (al.budget.Planks ?? 0) - supply, burn, reserve, net,
         planksWant: goods.reduce((a, g) => a + (free.alloc[g.id] ?? 0) * g.unitsPerWorkshopHour * g.planksPerUnit, 0),
         bestWs: best ? { name: best.name, cents: best.unitCents * best.unitsPerWorkshopHour, planksH: best.unitsPerWorkshopHour * best.planksPerUnit } : null,
-        valueAt: (dPlanks) => ra({ goods: goods.map((g) => ({ ...g, current: 0 })), supply: { Planks: (al.budget.Planks ?? supply) + dPlanks }, workshops: { owned: wsOwned, buildable: 0 }, stores, cfg: { maxShelves: MAX_SHELVES, moveGainPct: 0 } }).lpDollarsPerHour,
+        valueAt: (dPlanks) => ra({ goods: goods.map((g) => ({ ...g, current: 0 })), supply: { Planks: (al.budget.Planks ?? supply) + dPlanks }, workshops: { owned: wsOwned, buildable: 0 }, stores, cfg: { maxShelves, moveGainPct: 0 } }).lpDollarsPerHour,
       });
     }
     ctx._boAlloc = { v, al };

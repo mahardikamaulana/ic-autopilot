@@ -460,5 +460,18 @@ const fresh = () => { for (const k of Object.keys(disk._disk)) delete disk._disk
     void rAuto;
   });
 
+  await F.t('HQ Land Rights raises charter region acre cap in offerFor (60 -> 100 at Charter 1)', () => {
+    fresh();
+    const st = corp();
+    const v0 = cp._view(st, cat, []), ctx0 = ctxFor();
+    cp._decide(v0, ctx0);
+    const oBase = cp._expand.offerFor(v0, ctx0, 1, 1);
+    st.hq = { bought: 40, nodes: { 1: 10, 2: 10, 3: 20 } };
+    const v1 = cp._view(st, cat, []), ctx1 = ctxFor();
+    cp._decide(v1, ctx1);
+    const oHq = cp._expand.offerFor(v1, ctx1, 1, 1);
+    assert.ok(oHq.total.ws > oBase.total.ws, 'Land Rights (+40 acres) expands Charter 1 offer: ' + oBase.total.ws + ' -> ' + oHq.total.ws + ' Workshops');
+  });
+
   F.done();
 })();

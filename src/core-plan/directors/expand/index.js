@@ -9,8 +9,9 @@ export function registerExpandDirector(cp, core) {
   const E = createExpandEval(cp, core, cfg, { getKeep: () => keep });
   const { PC, NAMES, region, chain, goodsFor, allocFor, priceN, feeOf, billsOf, offerFor, shortOf, feedPick, regionAcreCents } = E;
 
-  function publish(run) {
-    holds = run ? { [run.r]: CAP[run.level] } : {};
+  const capOf = (st, lv) => core.hq?.acreCap?.(st, lv) ?? CAP[lv];
+  function publish(run, st = null) {
+    holds = run ? { [run.r]: run.landTo ?? capOf(st, run.level) } : {};
     keep = null;
     if (run && !run.err) {
       for (const [s, f] of [['ship', 'shipped'], ['storeShip', 'storeShipped']]) {
@@ -73,10 +74,10 @@ export function registerExpandDirector(cp, core) {
     const made = (goods ?? []).filter((g) => rg.groups.some((x) => x.recipe === g.rid && x.count > 0));
     if (!made.length) return null;
     const on = (k, rid) => rg.groups.filter((g) => g.building === ch.b[k] && g.recipe === rid).reduce((a, g) => a + g.count, 0);
-    const ws = rg.owned(ch.b.ws), saws = on('saws', ch.saw.id), dph = allocFor(goods, ws, saws, ch, r).dollarsPerHour;
+    const ws = rg.owned(ch.b.ws), saws = on('saws', ch.saw.id), dph = allocFor(goods, ws, saws, ch, r, v.st).dollarsPerHour;
     if (rg.owned(ch.b.store)) return { r, level: rg.level, has: true, dph };
     const lack = Math.max(0, ch.acres('store') - rg.acres.free), landTo = rg.landBought + lack;
-    if (landTo > CAP[rg.level]) return { why: NAMES[r] + ': no ' + ch.acres('store') + ' free acres for a store under charter ' + rg.level };
+    if (landTo > capOf(v.st, rg.level)) return { why: NAMES[r] + ': no ' + ch.acres('store') + ' free acres for a store under charter ' + rg.level };
     const storeShip = {};
     for (const x of v.bld(ch.b.store).build_items ?? []) storeShip[x.item] = x.amount;
     const fee = feeOf(v, r, storeShip), land = lack ? P.landCost(P.firstAcre(r), rg.landBought, lack) : 0, store = priceN(v, 'store', ch, 1), cost = fee + land + store;
@@ -107,7 +108,8 @@ export function registerExpandDirector(cp, core) {
     }
     let al = null;
     try { al = cp._buildout?.alloc?.(v, ctx) ?? null; } catch (e) { console.error('[corePlan] expand alloc', e); }
-    if (v.acresOwned < CAP[0] && !al) return { why: 'Heartland has ' + v.acresOwned + ' of ' + CAP[0] + ' acres: buildout grows it first' };
+    const cap0 = capOf(v.st, 0);
+    if (v.acresOwned < cap0 && !al) return { why: 'Heartland has ' + v.acresOwned + ' of ' + cap0 + ' acres: buildout grows it first' };
     if (!al) return { why: 'no retail allocator plan (needs the Heartland store and the board)' };
     const wsAcres = v.bld(v.idB(WS)).acres ?? 2, noLand = v.freeAcres - (cfg.bufferAcres ?? 0) < wsAcres;
     if (!(al.binding === 'planks' || (noLand && (al.binding === 'money' || al.binding === 'workshops')))) return { why: 'Heartland is held by ' + al.binding + ' (' + al.detail + '), not Planks or land' };
@@ -123,9 +125,10 @@ export function registerExpandDirector(cp, core) {
     const ok = opts.filter((o) => o.r != null && o.dph > 0).sort((a, b) => a.payback - b.payback);
     const o = ok[0];
     if (!o) return { why: opts.map((x) => x.why ?? x.line).join('; ') || 'no region left to open or upgrade' };
-    if (v.acresOwned < CAP[0]) {
-      const h = v.acresOwned + o.acres <= CAP[0] ? P.landCost(P.firstAcre(0), v.landBought, o.acres) : Infinity;
-      if (h <= o.charter + o.land + o.fee) return { why: 'Heartland has ' + v.acresOwned + ' of ' + CAP[0] + ' acres: its next ' + o.acres + ' cost ' + usd(h) + ', less than ' + o.line.split(':')[0] + "'s " + usd(o.charter + o.land + o.fee) + ' (charter, land, courier): buildout grows it first', offer: o };
+    if (v.acresOwned < capOf(v.st, 0)) {
+      const cap0 = capOf(v.st, 0);
+      const h = v.acresOwned + o.acres <= cap0 ? P.landCost(P.firstAcre(0), v.landBought, o.acres) : Infinity;
+      if (h <= o.charter + o.land + o.fee) return { why: 'Heartland has ' + v.acresOwned + ' of ' + cap0 + ' acres: its next ' + o.acres + ' cost ' + usd(h) + ', less than ' + o.line.split(':')[0] + "'s " + usd(o.charter + o.land + o.fee) + ' (charter, land, courier): buildout grows it first', offer: o };
     }
     return gate(v, ctx, o, maxPaybackH);
   }
@@ -205,7 +208,7 @@ export function registerExpandDirector(cp, core) {
       const c = BASE[r] * MULT[run.level];
       return cash(c, 'charter') ?? act(ctx, run, 'charter:' + run.level, 'charter level ' + run.level + ' (' + usd(c) + ')', { type: 'BuyCharter', region: r }, (x) => (x.st.charters?.[r] ?? 0) >= run.level, { hold: true });
     }
-    const capA = run.landTo ?? CAP[run.level];
+    const capA = run.landTo ?? capOf(v.st, run.level);
     if (rg.landBought < capA) {
       const n = capA - rg.landBought, c = P.landCost(P.firstAcre(r), rg.landBought, n);
       return cash(c, n + ' acres') ?? act(ctx, run, 'land:' + capA, 'buy ' + n + ' acres (' + usd(c) + ')', { type: 'BuyLand', amount: n, region: r }, (x) => (x.st.land_bought?.[r] ?? 0) >= capA, { hold: true });
@@ -326,7 +329,7 @@ export function registerExpandDirector(cp, core) {
     if (!ctx.live) return { wait: 'dry run: would start ' + t.offer.line, readout };
     const run = startRun(t.offer, now);
     m.set({ run, go: null, goMiss: null });
-    publish(run);
+    publish(run, v.st);
     const s = runStep(v, ctx, run);
     return { ...(s.abort ? { wait: s.abort } : s), readout: { ...readout, run: run.line } };
   }
@@ -335,7 +338,7 @@ export function registerExpandDirector(cp, core) {
     name: 'expand',
     order: 47,
     defaults: core.plans.copy(PC.directors.expand.defaults),
-    context: (v, ctx) => publish(mem(ctx)?.get?.()?.run ?? null),
+    context: (v, ctx) => publish(mem(ctx)?.get?.()?.run ?? null, v.st),
     decide,
     duties: () => [{ duty: 'second region: charter, land, shipment, chain, store (plan C1, C2)', owner: 'Core plan', done: true }],
   });

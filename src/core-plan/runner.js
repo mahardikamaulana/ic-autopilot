@@ -214,6 +214,7 @@ export function createRunner(core, cfg, { W, store, sstore, KEY, LIVE_KEY, LOCK_
       running, live: running && !cfg.dryRun, dryRun: cfg.dryRun, stage: d?.stage ?? null,
       lategameStage: d?.lategameStage ?? null,
       lategame: d?.L?.map((c) => c.id + ' ' + (c.ok ? 'ok' : 'NO') + ': ' + c.why) ?? [],
+      achievements: d?.achievements ?? null,
       stopReason,
       start: d?.S?.map((c) => c.id + ' ' + (c.ok === null ? '?' : c.ok ? 'ok' : 'NO') + ': ' + c.why) ?? [],
       end: d?.E?.map((c) => c.id + ' ' + (c.ok ? 'ok' : 'NO') + ': ' + c.why) ?? [],

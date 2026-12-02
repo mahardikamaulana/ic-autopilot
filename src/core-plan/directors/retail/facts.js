@@ -95,16 +95,16 @@ export function createRetailFacts(cp, core) {
   }
 
   const perBlockH = (o) => (o.ticks ? (o.runsPerB ?? cfg().retailRunsPerWave) * o.amt * TICKS_H / o.ticks : 0);
-  const demandH = (g, share) => g.appetite / 240 * (share ?? 0) * TICKS_H;
+  const demandH = (g, share, mult = 1) => g.appetite / 240 * (share ?? 0) * mult * TICKS_H;
 
-  function shelfHours(g, share) {
-    const drain = demandH(g, share) - g.outTick * TICKS_H;
+  function shelfHours(g, share, mult = 1) {
+    const drain = demandH(g, share, mult) - g.outTick * TICKS_H;
     return drain > 0 ? g.stock / drain : Infinity;
   }
 
   const qRank = (a, b) => Number(b.q >= 0.01) - Number(a.q >= 0.01);
-  const pickOrder = (gs, qFirst = false) => [...gs].sort((a, b) => (qFirst && qRank(a, b)) || b.appetite * b.unit - a.appetite * a.unit).slice(0, MAX_SHELVES);
-  const rivalOk = (f, g, shelf) => (shelf.includes(g.id) ? !(g.stock < 1 && shelfHours(g, f.share) < Infinity) : shelfHours(g, f.share) >= cfg().rivalStockHours);
+  const pickOrder = (gs, qFirst = false, maxShelves = MAX_SHELVES) => [...gs].sort((a, b) => (qFirst && qRank(a, b)) || b.appetite * b.unit - a.appetite * a.unit).slice(0, maxShelves);
+  const rivalOk = (f, g, shelf) => (shelf.includes(g.id) ? !(g.stock < 1 && shelfHours(g, f.share, f.demandMult ?? 1) < Infinity) : shelfHours(g, f.share, f.demandMult ?? 1) >= cfg().rivalStockHours);
 
   function needOf(f, c) {
     f.need = f.chosen.filter((g) => g.made).map((g) => ({ g, need: Math.ceil(Math.min(f.demandH(g), g.outTick * TICKS_H) * c.stockHoursPerShelf) }));
@@ -123,7 +123,7 @@ export function createRetailFacts(cp, core) {
     });
     if (changed) m.set({ absentSince: absent });
     f.keep = f.rival ? keep.filter((g) => rivalOk(f, g, shelf)) : keep;
-    f.chosen = pickOrder(f.keep, f.rival);
+    f.chosen = pickOrder(f.keep, f.rival, f.maxShelves ?? MAX_SHELVES);
     needOf(f, c);
   }
 
@@ -152,12 +152,14 @@ export function createRetailFacts(cp, core) {
         ppu: (rc?.inputs ?? []).filter((x) => x.item === plId).reduce((a, x) => a + x.amount, 0) / (rc?.outputs?.[0]?.amount || 1),
       };
     });
+    f.maxShelves = core.hq?.maxShelves?.(v.st, MAX_SHELVES, v.catalog) ?? MAX_SHELVES;
+    f.demandMult = core.hq?.retailDemandMult?.(v.st, v.catalog) ?? 1;
     f.eligible = (g) => g.made || g.assigned || g.stock > 0;
-    f.demandH = (g) => demandH(g, f.share);
+    f.demandH = (g) => demandH(g, f.share, f.demandMult);
     f.rival = !!storeGroup && f.share < 1 && c.rivalStockHours > 0;
     const dShare = f.storeGroup ? f.share : shareOf(ctx.retailBoard, Math.max(f.rating ?? 0, c.retailRating ?? 0), v.st.ssi?.corp_id, reg);
-    f.demandPlanksH = dShare == null ? null : pickOrder(f.goods.filter((g) => g.ppu > 0)).reduce((a, g) => a + demandH(g, dShare) * g.ppu, 0);
-    f.chosen = pickOrder(f.goods.filter(f.eligible));
+    f.demandPlanksH = dShare == null ? null : pickOrder(f.goods.filter((g) => g.ppu > 0), false, f.maxShelves).reduce((a, g) => a + demandH(g, dShare, f.demandMult) * g.ppu, 0);
+    f.chosen = pickOrder(f.goods.filter(f.eligible), false, f.maxShelves);
     needOf(f, c);
     return f;
   }

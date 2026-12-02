@@ -80,7 +80,7 @@ export function chainFor(planksH, catalog, rates = {}) {
 }
 
 export function landRule(state, catalog, opts = {}) {
-  const wallCd = opts.wallCd ?? WALL_CD, batchType = opts.batchType ?? 'farm', div = opts.limitDivisor ?? 3;
+  const wallCd = opts.wallCd ?? WALL_CD, batchType = opts.batchType ?? 'farm', div = opts.limitDivisor ?? 3, cap = opts.acreCap ?? 360;
   const m = engineModel(catalog);
   const st = state;
   const cycles = opts.cyclesPerHour ?? st.cyclesPerHour ?? 600;
@@ -92,7 +92,7 @@ export function landRule(state, catalog, opts = {}) {
     const b = bestBatch(batchType, 0, income, cycles), tWall = wallCd / (opts.cdPerHour > 0 ? opts.cdPerHour : b.cdH);
     let price = st.acrePrice, last = st.acres;
     const rev = planks * m.perPlank / (E - 4);
-    for (let a = st.acres; a < 360; a++) {
+    for (let a = st.acres; a < cap; a++) {
       if ((price + BLD_ACRE) / rev <= tWall / div) last = a + 1; else break;
       price = Math.floor(price * 100 * 41 / 40) / 100;
     }

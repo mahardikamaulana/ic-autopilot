@@ -186,7 +186,8 @@ export function createActions(core, cfg, S, deps) {
     const needAcres = Math.max(0, s.bld(b).acres - (s.freeAcres - boosterAcresHeld(s)));
     const floor = moneyFloor(s, s.drawOf(b));
     if (needAcres > 0) {
-      if (s.acresOwned + needAcres > ACRE_CAP) return { wait: `${why}: Heartland is at its ${ACRE_CAP}-acre cap`, wall: true };
+      const cap = s.acreCap ?? ACRE_CAP;
+      if (s.acresOwned + needAcres > cap) return { wait: `${why}: Heartland is at its ${cap}-acre cap`, wall: true };
       const lc = landCost(s, needAcres);
       const inc = r == null ? 0 : S.incomePerMin(s, r);
       const top = acrePrice(s.landBought + needAcres - 1);
@@ -216,8 +217,8 @@ export function createActions(core, cfg, S, deps) {
     if (Object.values(deps.boosterLeft).some((n) => n > 0)) return;
     if (s.money < cfg.boosterMinCash * 100) return;
     if (s.freeAcres < 1) {
-      const want = Math.max(1, cfg.boosterAcres);
-      if (s.acresOwned + want > ACRE_CAP) return;
+      const want = Math.max(1, cfg.boosterAcres), acreCap = s.acreCap ?? ACRE_CAP;
+      if (s.acresOwned + want > acreCap) return;
       const cap = Math.max(cfg.maxAcrePriceCritical, s.money / 100 * Math.max(cfg.landCashShare, 0.1)) * 100;
       if (acrePrice(s.landBought + want - 1) > cap) { yield { wait: `CD booster: next acre ${usd(acrePrice(s.landBought))} above the land wall` }; return; }
       const lc = landCost(s, want), l0 = s.landBought;

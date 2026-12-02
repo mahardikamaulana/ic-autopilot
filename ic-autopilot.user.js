@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         IC Autopilot
 // @namespace    idlecorp-toolkit
-// @version      3.0.8
+// @version      3.1.0
 // @author       XPARAD0X
 // @description  Early-game Autopilot, CD Farm (Construction Data by building and demolishing buildings; Auto picks the cheapest source itself), Lab runner (keeps the Manufacturing Labs researching), Auto ship (an "Auto ship" button on every distributor bid), Auto utilities (an "Auto" switch that keeps the power and water subscriptions at what the groups need), Core plan, Keep online (keeps the socket alive while the tab is hidden), Module watch (alerts when a listed module matches a saved filter; never buys) and Auto modules (arranges the modules over the group sockets for the most value) for IdleCorp, each with a panel, menu or switch in the game UI. Everything runs live by default.
 // @homepageURL  https://github.com/mahardikamaulana/ic-autopilot
@@ -37,6 +37,67 @@
 // File order is core, CD Farm, Lab, Auto ship, Auto utilities, Autopilot: Autopilot stays last (the simulator evals it to the end of the file).
 // This replaces the separate cd-farm.user.js and early-game.user.js: uninstall those two first, or both copies run side by side.
 (() => {
+  var __defProp = Object.defineProperty;
+  var __returnValue = (v) => v;
+  function __exportSetter(name, newValue) {
+    this[name] = __returnValue.bind(null, newValue);
+  }
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, {
+        get: all[name],
+        enumerable: true,
+        configurable: true,
+        set: __exportSetter.bind(all, name)
+      });
+  };
+
+  // src/core/hq.js
+  var exports_hq = {};
+  __export(exports_hq, {
+    HQ_BASE_ACRE_CAP: () => HQ_BASE_ACRE_CAP,
+    HQ_MAX_BOUGHT: () => HQ_MAX_BOUGHT,
+    HQ_TILES: () => HQ_TILES,
+    HQ_XP: () => HQ_XP,
+    acreCap: () => acreCap,
+    batteryStorageMult: () => batteryStorageMult,
+    bought: () => bought,
+    calibratorQualityBonus: () => calibratorQualityBonus,
+    canPick: () => canPick,
+    courierCargoBonus: () => courierCargoBonus,
+    courierTurnaroundCut: () => courierTurnaroundCut,
+    cumulativeSpendCents: () => cumulativeSpendCents,
+    effectTotal: () => effectTotal,
+    fleetFuelBonus: () => fleetFuelBonus,
+    fleetSpeedBonus: () => fleetSpeedBonus,
+    isTileMaxed: () => isTileMaxed,
+    level: () => level,
+    maxShelves: () => maxShelves,
+    nextLevelCostCents: () => nextLevelCostCents,
+    nextNodeCost: () => nextNodeCost,
+    nodeCount: () => nodeCount,
+    pointsFree: () => pointsFree,
+    pointsSpent: () => pointsSpent,
+    productionSpeedBonus: () => productionSpeedBonus,
+    researchQueueCap: () => researchQueueCap,
+    respecCostCents: () => respecCostCents,
+    retailDemandMult: () => retailDemandMult,
+    tileById: () => tileById,
+    tiles: () => tiles,
+    xpCurve: () => xpCurve
+  });
+
+  // src/core/achievements.js
+  var exports_achievements = {};
+  __export(exports_achievements, {
+    ACH_IDS: () => ACH_IDS,
+    isUnlocked: () => isUnlocked,
+    missingGoods: () => missingGoods,
+    summary: () => summary,
+    totalStock: () => totalStock,
+    unlockedSet: () => unlockedSet
+  });
+
   // src/core/timers.js
   function createTimers() {
     const due = new Set;
@@ -586,6 +647,335 @@
     return Object.values(st.module_defs ?? {}).filter((d) => d?.id != null && !used.has(String(d.id))).sort((a, b) => a.id - b.id);
   }
 
+  // src/core/achievements.js
+  var ACH_IDS = Object.freeze({
+    OPEN_FOR_BUSINESS: 1,
+    PRODUCTION_LINE: 2,
+    INDUSTRIAL_PARK: 3,
+    CONGLOMERATE: 4,
+    MEGACORP: 5,
+    BRANCH_OFFICE: 6,
+    COAST_TO_COAST: 7,
+    FULL_THROTTLE: 8,
+    HEAVY_COURIER: 9,
+    TINKERER: 10,
+    LAB_COAT: 11,
+    REFINED_TASTE: 12,
+    MASTER_REFINER: 13,
+    LEGENDARY_ROLL: 14,
+    MYTHIC: 15,
+    TEN_FIGURES: 16,
+    LUCKY_FIND: 17,
+    STOCKPILE: 18,
+    DEPARTMENT_STORE: 19,
+    COLLECTOR: 20,
+    SPECIALIST: 21,
+    OFF_THE_GRID: 22,
+    NIGHT_SHIFT: 23,
+    ALL_POINTS: 24,
+    AWAY_ON_BUSINESS: 25,
+    VERTICAL_INTEGRATION: 26,
+    QUALITY_CONTROL: 27,
+    FULL_RETAIL: 28,
+    COLOR_COORDINATED: 29
+  });
+  function unlockedSet(st) {
+    const out = new Set;
+    const raw = st?.achievements;
+    if (!raw)
+      return out;
+    if (raw instanceof Set) {
+      for (const id of raw) {
+        const n = Number(id);
+        if (Number.isFinite(n))
+          out.add(n);
+      }
+      return out;
+    }
+    if (Array.isArray(raw)) {
+      for (const x of raw) {
+        const n = Number(typeof x === "object" && x ? x.id ?? x.achievement : x);
+        if (Number.isFinite(n))
+          out.add(n);
+      }
+      return out;
+    }
+    if (typeof raw === "object") {
+      for (const [k, v] of Object.entries(raw)) {
+        if (!v)
+          continue;
+        const n = Number(k);
+        if (Number.isFinite(n))
+          out.add(n);
+      }
+    }
+    return out;
+  }
+  var isUnlocked = (st, id) => unlockedSet(st).has(Number(id));
+  function totalStock(st, itemId) {
+    let n = Number(st?.items?.[itemId]) || 0;
+    for (const reg of Object.values(st?.stock ?? {}))
+      n += Number(reg?.[itemId]) || 0;
+    return n;
+  }
+  function missingGoods(st, catalog, setName = "all") {
+    const ids = catalog?.goods?.[setName] ?? [];
+    return ids.filter((id) => totalStock(st, id) < 1);
+  }
+  function summary(st, catalog) {
+    const list = catalog?.achievements ?? [];
+    const total = list.length || 29;
+    const set = unlockedSet(st);
+    const missing = list.length ? list.filter((a) => !set.has(a.id)).map((a) => a.id) : Array.from({ length: total }, (_, i) => i + 1).filter((id) => !set.has(id));
+    const nextId = missing[0] ?? null;
+    const nextObj = nextId != null ? list.find((a) => a.id === nextId) : null;
+    return {
+      unlocked: total - missing.length,
+      total,
+      missing,
+      next: nextObj ? { id: nextObj.id, name: nextObj.name } : nextId != null ? { id: nextId, name: "#" + nextId } : null
+    };
+  }
+
+  // src/core/hq.js
+  var HQ_MAX_BOUGHT = 98;
+  var HQ_BASE_ACRE_CAP = Object.freeze([360, 60, 150, 360]);
+  var HQ_TILES = Object.freeze([
+    { id: 1, name: "Land Rights I", branch: "Estate", effect: "LandRights", amount: 1, costs: Array(10).fill(1) },
+    { id: 2, name: "Land Rights II", branch: "Estate", effect: "LandRights", amount: 1, costs: Array(10).fill(1), requires: 1 },
+    { id: 3, name: "Land Rights III", branch: "Estate", effect: "LandRights", amount: 1, costs: Array(20).fill(1), requires: 2 },
+    { id: 4, name: "Rapid Construction I", branch: "Estate", effect: "RapidConstruction", amount: 1, costs: Array(10).fill(1), requires: 1 },
+    { id: 5, name: "Rapid Construction II", branch: "Estate", effect: "RapidConstruction", amount: 1, costs: Array(10).fill(2), requires: 4 },
+    { id: 6, name: "Site Office I", branch: "Operations", effect: "SiteOffice", amount: 1, costs: Array(5).fill(1) },
+    { id: 7, name: "Site Office II", branch: "Operations", effect: "SiteOffice", amount: 1, costs: Array(5).fill(1), requires: 6 },
+    { id: 8, name: "Assembly Lines", branch: "Operations", effect: "ProductionSpeed", amount: 1, costs: Array(5).fill(4), requires: 7 },
+    { id: 9, name: "Drafting Room", branch: "Operations", effect: "DraftingRoom", amount: 1, costs: Array(3).fill(3), requires: 6 },
+    { id: 10, name: "Power Reserve", branch: "Operations", effect: "BankStorage", amount: 1, costs: Array(10).fill(1), requires: 6 },
+    { id: 11, name: "Faster Research I", branch: "Research", effect: "FasterResearch", amount: 1, costs: Array(5).fill(1) },
+    { id: 12, name: "Faster Research II", branch: "Research", effect: "FasterResearch", amount: 1, costs: Array(5).fill(1), requires: 11 },
+    { id: 13, name: "Research Queue", branch: "Research", effect: "ResearchQueue", amount: 1, costs: Array(4).fill(2), requires: 11 },
+    { id: 14, name: "Calibration", branch: "Research", effect: "CalibratorQuality", amount: 5, costs: Array(4).fill(2), requires: 13 },
+    { id: 15, name: "Fleet Fuel I", branch: "Logistics", effect: "FleetFuel", amount: 1, costs: Array(5).fill(1) },
+    { id: 16, name: "Fleet Fuel II", branch: "Logistics", effect: "FleetFuel", amount: 1, costs: Array(5).fill(1), requires: 15 },
+    { id: 17, name: "Fleet Speed", branch: "Logistics", effect: "FleetSpeed", amount: 2, costs: Array(5).fill(2), requires: 16 },
+    { id: 18, name: "Dispatch Desk", branch: "Logistics", effect: "DispatchDesk", amount: 1, costs: Array(2).fill(5), requires: 15 },
+    { id: 19, name: "Auto-ship Load", branch: "Logistics", effect: "AutoShipLoad", amount: 1, costs: Array(10).fill(1), requires: 18 },
+    { id: 20, name: "Courier Capacity", branch: "Logistics", effect: "CourierCargo", amount: 500, costs: Array(4).fill(2), requires: 15 },
+    { id: 21, name: "Quick Turnaround", branch: "Logistics", effect: "CourierTurnaround", amount: 1, costs: Array(2).fill(4), requires: 20 },
+    { id: 22, name: "Brand Office I", branch: "Commerce", effect: "RetailAppetite", amount: 1, costs: Array(5).fill(1) },
+    { id: 23, name: "Brand Office II", branch: "Commerce", effect: "RetailAppetite", amount: 1, costs: Array(5).fill(1), requires: 22 },
+    { id: 24, name: "Shelf Space", branch: "Commerce", effect: "ShelfSpace", amount: 1, costs: Array(2).fill(5), requires: 22 }
+  ]);
+  var HQ_XP = Object.freeze([
+    0,
+    83,
+    174,
+    276,
+    388,
+    512,
+    650,
+    801,
+    969,
+    1154,
+    1358,
+    1584,
+    1833,
+    2107,
+    2411,
+    2746,
+    3115,
+    3523,
+    3973,
+    4470,
+    5018,
+    5624,
+    6291,
+    7028,
+    7842,
+    8740,
+    9730,
+    10824,
+    12031,
+    13363,
+    14833,
+    16456,
+    18247,
+    20224,
+    22406,
+    24815,
+    27473,
+    30408,
+    33648,
+    37224,
+    41171,
+    45529,
+    50339,
+    55649,
+    61512,
+    67983,
+    75127,
+    83014,
+    91721,
+    101333,
+    111945,
+    123660,
+    136594,
+    150872,
+    166636,
+    184040,
+    203254,
+    224466,
+    247886,
+    273742,
+    302288,
+    333804,
+    368599,
+    407015,
+    449428,
+    496254,
+    547953,
+    605032,
+    668051,
+    737627,
+    814445,
+    899257,
+    992895,
+    1096278,
+    1210421,
+    1336443,
+    1475581,
+    1629200,
+    1798808,
+    1986068,
+    2192818,
+    2421087,
+    2673114,
+    2951373,
+    3258594,
+    3597792,
+    3972294,
+    4385776,
+    4842295,
+    5346332,
+    5902831,
+    6517253,
+    7195629,
+    7944614,
+    8771558,
+    9684577,
+    10692629,
+    11805606,
+    13034431
+  ]);
+  var tiles = (catalog) => Array.isArray(catalog?.hq) && catalog.hq.length ? catalog.hq : HQ_TILES;
+  var xpCurve = (catalog) => Array.isArray(catalog?.hq_xp) && catalog.hq_xp.length ? catalog.hq_xp : HQ_XP;
+  var tileById = (catalog, id) => tiles(catalog).find((t) => t.id === Number(id)) ?? null;
+  function bought(st) {
+    return Math.max(0, Math.min(HQ_MAX_BOUGHT, Math.floor(Number(st?.hq?.bought) || 0)));
+  }
+  var level = (st) => bought(st) + 1;
+  function nodeCount(st, chainId) {
+    const nodes = st?.hq?.nodes;
+    if (!nodes)
+      return 0;
+    return Math.max(0, Math.floor(Number(nodes[chainId] ?? nodes[String(chainId)]) || 0));
+  }
+  function pointsSpent(st, catalog) {
+    let sum = 0;
+    for (const t of tiles(catalog)) {
+      const n = Math.min(nodeCount(st, t.id), t.costs?.length ?? 0);
+      for (let i = 0;i < n; i++)
+        sum += Number(t.costs[i]) || 0;
+    }
+    return sum;
+  }
+  var pointsFree = (st, catalog) => Math.max(0, bought(st) - pointsSpent(st, catalog));
+  function nextLevelCostCents(st, catalog) {
+    const b = bought(st), xp = xpCurve(catalog);
+    if (b >= HQ_MAX_BOUGHT || b + 1 >= xp.length)
+      return null;
+    return Math.max(0, (xp[b + 1] - xp[b]) * 1e4);
+  }
+  function cumulativeSpendCents(st, catalog) {
+    const b = bought(st), xp = xpCurve(catalog);
+    return Math.max(0, (xp[Math.min(b, xp.length - 1)] ?? 0) * 1e4);
+  }
+  var respecCostCents = (st, catalog) => Math.floor(cumulativeSpendCents(st, catalog) * 0.1);
+  function isTileMaxed(st, catalog, id) {
+    const t = tileById(catalog, id);
+    return !!t && nodeCount(st, t.id) >= (t.costs?.length ?? 0);
+  }
+  function nextNodeCost(st, catalog, id) {
+    const t = tileById(catalog, id);
+    if (!t)
+      return null;
+    if (t.requires != null && !isTileMaxed(st, catalog, t.requires))
+      return null;
+    const cur = nodeCount(st, t.id);
+    return cur < (t.costs?.length ?? 0) ? Number(t.costs[cur]) || 0 : null;
+  }
+  function canPick(st, catalog, id) {
+    const cost = nextNodeCost(st, catalog, id);
+    return cost != null && pointsFree(st, catalog) >= cost;
+  }
+  function effectTotal(st, effectName, catalog) {
+    let sum = 0;
+    for (const t of tiles(catalog)) {
+      if (t.effect !== effectName)
+        continue;
+      const n = Math.min(nodeCount(st, t.id), t.costs?.length ?? 0);
+      sum += n * (Number(t.amount) || 0);
+    }
+    return sum;
+  }
+  function acreCap(st, charterLevel = 0, catalog) {
+    const base = HQ_BASE_ACRE_CAP[charterLevel] ?? HQ_BASE_ACRE_CAP[0];
+    return base + effectTotal(st, "LandRights", catalog);
+  }
+  function maxShelves(st, base = 4, catalog) {
+    return base + effectTotal(st, "ShelfSpace", catalog);
+  }
+  function retailDemandMult(st, catalog) {
+    const hqPct = effectTotal(st, "RetailAppetite", catalog);
+    const achPct = isUnlocked(st, ACH_IDS.FULL_RETAIL) ? 5 : 0;
+    return 1 + (hqPct + achPct) / 100;
+  }
+  function productionSpeedBonus(st, catalog) {
+    return effectTotal(st, "ProductionSpeed", catalog);
+  }
+  function calibratorQualityBonus(st, catalog) {
+    const hqPts = effectTotal(st, "CalibratorQuality", catalog);
+    const achPts = isUnlocked(st, ACH_IDS.QUALITY_CONTROL) ? 10 : 0;
+    return hqPts + achPts;
+  }
+  function batteryStorageMult(st, catalog) {
+    const hqPct = effectTotal(st, "BankStorage", catalog);
+    const achPct = isUnlocked(st, ACH_IDS.NIGHT_SHIFT) ? 1 : 0;
+    return 1 + (hqPct + achPct) / 100;
+  }
+  function researchQueueCap(st, catalog) {
+    const base = st?.premium ? 5 : 1;
+    return base + effectTotal(st, "ResearchQueue", catalog);
+  }
+  function courierCargoBonus(st, catalog) {
+    const hq = effectTotal(st, "CourierCargo", catalog);
+    const ach = isUnlocked(st, ACH_IDS.BRANCH_OFFICE) ? 1000 : 0;
+    return hq + ach;
+  }
+  function courierTurnaroundCut(st, catalog) {
+    const hq = effectTotal(st, "CourierTurnaround", catalog);
+    const ach = isUnlocked(st, ACH_IDS.HEAVY_COURIER) ? 2 : 0;
+    return hq + ach;
+  }
+  function fleetFuelBonus(st, catalog) {
+    const hq = effectTotal(st, "FleetFuel", catalog);
+    const ach = isUnlocked(st, ACH_IDS.FULL_THROTTLE) ? 1 : 0;
+    return hq + ach;
+  }
+  function fleetSpeedBonus(st, catalog) {
+    return effectTotal(st, "FleetSpeed", catalog);
+  }
+
   // src/core/power.js
   var floorDesigns = Object.freeze({
     workshopV1: "0,0:114:0 0,1:114:0 0,2:114:0 0,3:114:0 0,4:114:0 10,1:123:0 10,2:116:2 10,4:123:0 11,0:123:0 11,1:126:0 11,4:123:0 12,0:123:0 12,1:123:0 12,4:123:0 13,0:123:0 13,1:126:0 13,2:123:1 13,3:123:2 13,4:123:0 14,0:123:0 14,1:123:1 14,2:123:0 14,4:123:0 15,0:116:0 15,2:116:0 15,4:123:0 16,4:123:0 17,4:123:0 2,0:123:0 2,1:123:0 2,2:123:0 2,3:123:0 2,4:123:0 3,0:123:0 3,1:123:1 3,2:127:0 3,3:123:3 3,4:123:0 4,0:116:0 4,2:123:0 4,3:116:0 5,2:123:0 6,2:123:0 7,0:123:0 7,1:123:0 7,2:123:3 7,3:123:0 8,0:123:1 8,1:128:0 8,2:123:1 8,3:127:1 8,4:123:0 9,1:123:0 9,3:123:1 9,4:127:0",
@@ -603,7 +993,7 @@
   var POWER_BILL_TICKS = 1200;
   var INTANGIBLE_ITEMS = new Set([0, 24, 25, 26, 106, 107, 108, 109, 110, 111, 135]);
   var powerIdx = new WeakMap;
-  function bought(util, region, st, contracts, endBy = 0) {
+  function bought2(util, region, st, contracts, endBy = 0) {
     const corp = st?.ssi?.corp_id;
     let n = 0;
     for (const c of contracts ?? []) {
@@ -621,7 +1011,7 @@
   var FLEET_REFINER_CAP = 50;
   function courierTurnaroundTicks(st, projectCut = 0) {
     const lv = Math.max(0, Number(st?.courier_levels?.turnaround) || 0);
-    return Math.max(4, 20 - lv * 2) - projectCut;
+    return Math.max(4, 20 - lv * 2 - courierTurnaroundCut(st)) - projectCut;
   }
   function courierUpgradeFuelCost(level) {
     let c = 150;
@@ -631,7 +1021,7 @@
   }
   function fleetFuelCut(st) {
     const defs = st?.module_defs ?? {};
-    let sum = 0;
+    let sum = fleetFuelBonus(st);
     for (const [, id] of fleetCells(st)) {
       const d = defs[id] ?? defs[String(id)];
       if (d && d.kind === 62)
@@ -641,7 +1031,7 @@
   }
   function fleetSpeed(st) {
     const defs = st?.module_defs ?? {};
-    let s = Math.min(Math.max(0, Number(st?.fleet_speed) || 0), 4) * 25;
+    let s = Math.min(Math.max(0, Number(st?.fleet_speed) || 0), 4) * 25 + fleetSpeedBonus(st);
     for (const [, id] of fleetCells(st)) {
       const d = defs[id] ?? defs[String(id)];
       if (d && d.kind === 61)
@@ -650,7 +1040,7 @@
     return s;
   }
   function createPowerHelpers({ walk, nowTick, W }) {
-    const courierCU = (st = walk().st) => Math.min(50000, 1e4 + Math.max(0, Number(st?.courier_levels?.capacity) || 0) * 5000);
+    const courierCU = (st = walk().st) => Math.min(50000, 1e4 + Math.max(0, Number(st?.courier_levels?.capacity) || 0) * 5000 + courierCargoBonus(st));
     function powerPriceMult(engine = walk().engine, tick = nowTick()) {
       try {
         const ev = tick > 0 && typeof engine?.worldEventAt === "function" ? JSON.parse(engine.worldEventAt(tick)) : null;
@@ -722,6 +1112,8 @@
           storeMax += (s.max ?? 0) * n;
         }
       }
+      if (util === "power" && storeMax > 0)
+        storeMax = Math.floor(storeMax * batteryStorageMult(st, catalog));
       const stored = st.stored?.[R]?.[util] ?? 0, toBill = tick > 0 ? POWER_BILL_TICKS - tick % POWER_BILL_TICKS : 0;
       const mode = util === "power" && dischargeCap + chargeCap > 0 ? ev?.mode ?? null : null;
       const toUse = mode === "dear" && ev.end > tick ? ev.end - tick : toBill;
@@ -731,8 +1123,8 @@
       const lineIn = lines.filter((f) => f.to === region).reduce((a, f) => a + (Number(f.delivered) || 0), 0);
       const lineOut = lines.filter((f) => f.from === region && f.delivered > 0).reduce((a, f) => a + (Number(f.sent) || 0), 0);
       const corp = st.ssi?.corp_id;
-      const importedNow = bought(util, region, st, contracts);
-      const imported = tick > 0 ? bought(util, region, st, contracts, tick + leadMin * 120) : importedNow;
+      const importedNow = bought2(util, region, st, contracts);
+      const imported = tick > 0 ? bought2(util, region, st, contracts, tick + leadMin * 120) : importedNow;
       const sold = (contracts ?? []).filter((c) => c.utility === util && c.region === region && c.state === "Active" && c.seller === corp).reduce((a, c) => a + (c.amount ?? 0), 0);
       const free = Math.max(0, have + gen + discharge + imported + lineIn - load - sold - lineOut);
       let waiting = 0, unequipped = 0, starved = 0;
@@ -766,7 +1158,7 @@
       fleetSpeed,
       powerPriceMult,
       powerEvent,
-      bought,
+      bought: bought2,
       powerMeasure
     };
   }
@@ -867,6 +1259,14 @@
       } catch (e) {
         console.error(e);
       }
+      try {
+        if (W.autoHq?.running) {
+          W.autoHq.stop();
+          live.push("Auto HQ");
+        }
+      } catch (e) {
+        console.error(e);
+      }
       ledgerApi.add("--", "info", "stop all (" + why + "): " + (live.join(" + ") || "nothing was running"));
       toast(live.length ? "Stopped " + live.join(" + ") + " (" + why + ")" : "Nothing was running");
       return live;
@@ -881,7 +1281,7 @@
       addEventListener("keydown", onKey, true);
     const rep = (_k, v) => v === Infinity ? "Infinity" : v;
     const rev = (_k, v) => v === "Infinity" ? Infinity : v;
-    const MODS = ["earlyGame", "cdFarm", "labRunner", "autoUtil", "autoTransfer", "corePlan", "moduleWatch", "autoModules", "autoCourier"];
+    const MODS = ["earlyGame", "cdFarm", "labRunner", "autoUtil", "autoTransfer", "corePlan", "moduleWatch", "autoModules", "autoCourier", "autoHq"];
     function exportConfig() {
       const out = { app: "idlecorp-toolkit", format: 1, exportedAt: new Date().toISOString() };
       for (const m of MODS)
@@ -1044,12 +1444,15 @@
     "Circuit Board",
     "Processor",
     "Display",
-    "Server"
+    "Server",
+    "Manifest Seal",
+    "Trade Secret",
+    "Lockwire"
   ];
   var XERAPHIRE = {
     id: "xeraphire",
     label: "Xeraphire Plan",
-    desc: "Early game (Phases 1-5), core game (Stages A-D), and lategame (Stages E-G): auto multi-region expansion, Drafting Bureau CD acceleration, Refinery & infrastructure, and Truck supply chain scaling.",
+    desc: "Early game (Phases 1-5), core game (Stages A-D), and achievement-focused lategame (Stages E-G): auto multi-region expansion, Drafting Bureau CD acceleration, Refinery & infrastructure, Car Vertical Integration, self-craft Collector, and module/power/logistics achievements.",
     courier: "balanced",
     transfers: {
       priority: "fuelFirst",
@@ -1276,7 +1679,7 @@
         stages: [
           { id: "E", name: "Multi-region & Refinery prep" },
           { id: "F", name: "Refinery & infrastructure" },
-          { id: "G", name: "Lategame supply chain" }
+          { id: "G", name: "Lategame achievements" }
         ],
         conditions: [
           { id: "L1", name: "multi-region chartered", type: "charteredRegions", min: 2 },
@@ -1409,7 +1812,7 @@
           },
           tables: {
             bankFor: "Retail Store",
-            after: ["Oil Rig", "Refinery", "Chemical Plant", "Power Plant", "Battery Bank", "Substation", "Depot", "Chip Fab", "Data Center", "Office"],
+            after: ["Oil Rig", "Refinery", "Chemical Plant", "Power Plant", "Solar Farm", "Battery Bank", "Substation", "Depot", "Chip Fab", "Data Center", "Office"],
             batchType: "farm"
           }
         },
@@ -1428,13 +1831,16 @@
           order: 90,
           on: true,
           defaults: {
-            lategameGoal: "supplyChain",
+            lategameGoal: "achievements",
             draftingOn: true,
             draftingMaxBureaus: 2,
             draftingMinMd: 500000,
             draftingWiredKeep: 12,
             ownPowerMinMw: 150,
-            supplyChainRegion: 0
+            supplyChainRegion: 0,
+            collectorOn: true,
+            qualityControlOn: true,
+            powerAchOn: true
           },
           tables: {
             minesPerSmelter: 5,
@@ -1452,7 +1858,7 @@
                 { recipe: "Draft Wired Plans", frame: "Wired Frame", keep: 12, mdCost: 1500 }
               ]
             },
-            infraUnlocks: ["Drafting Bureau", "Refinery", "Chemical Plant", "Power Plant", "Battery Bank", "Substation", "Depot", "Chip Fab", "Data Center", "Office"],
+            infraUnlocks: ["Drafting Bureau", "Refinery", "Chemical Plant", "Power Plant", "Solar Farm", "Battery Bank", "Substation", "Depot", "Chip Fab", "Data Center", "Office"],
             petrochem: [
               { b: "Oil Rig", r: "Pump Crude Oil", min: 2, floor: { key: "mineX3", label: "x3 merge floor", rate: 3 } },
               { b: "Refinery", r: "Refine Fuel", min: 1 },
@@ -1460,8 +1866,8 @@
               { b: "Refinery", r: "Refine Rubber", min: 1 }
             ],
             scale: {
-              product: "Truck",
-              recipe: "Assemble Truck",
+              product: "Car",
+              recipe: "Assemble Car",
               unlocks: ["Chemical Plant", "Refinery"],
               floors: {
                 "Lumber Camp": { key: "mineX3", label: "x3 merge floor", rate: 3 },
@@ -4095,7 +4501,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     return { camps: Math.max(0, Math.ceil(p * m.woodPerPlank / campWoodH - 0.000000001)), sawmills: Math.max(0, Math.ceil(p / smPlanksH - 0.000000001)) };
   }
   function landRule(state, catalog, opts = {}) {
-    const wallCd = opts.wallCd ?? WALL_CD, batchType = opts.batchType ?? "farm", div = opts.limitDivisor ?? 3;
+    const wallCd = opts.wallCd ?? WALL_CD, batchType = opts.batchType ?? "farm", div = opts.limitDivisor ?? 3, cap = opts.acreCap ?? 360;
     const m = engineModel(catalog);
     const st = state;
     const cycles = opts.cyclesPerHour ?? st.cyclesPerHour ?? 600;
@@ -4107,7 +4513,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       const b = bestBatch(batchType, 0, income, cycles), tWall = wallCd / (opts.cdPerHour > 0 ? opts.cdPerHour : b.cdH);
       let { acrePrice: price, acres: last } = st;
       const rev = planks * m.perPlank / (E - 4);
-      for (let a = st.acres;a < 360; a++) {
+      for (let a = st.acres;a < cap; a++) {
         if ((price + BLD_ACRE) / rev <= tWall / div)
           last = a + 1;
         else
@@ -4248,6 +4654,8 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       missingFields: config.missingFields,
       modules: { modId, usedCells, fleetCells, freeModules },
       plans,
+      achievements: exports_achievements,
+      hq: exports_hq,
       courier,
       REGION_NAMES,
       regionName,
@@ -9354,11 +9762,18 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       return m;
     }
     const asks = new Map;
+    const powerHolds = new Map;
     function ask(util, region, mw, tick, ticks = 600) {
       if (mw > 0)
         asks.set(util + ":" + region, { mw, until: tick + ticks });
       else
         asks.delete(util + ":" + region);
+    }
+    function holdPower(region, untilTick) {
+      powerHolds.set(Number(region), Number(untilTick) || 0);
+    }
+    function clearHold(region) {
+      powerHolds.delete(Number(region));
     }
     function eventPlan(pev, tick) {
       if (!pev || !(tick > 0) || !(pev.end > tick) || pev.mult === 1)
@@ -9527,6 +9942,9 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       const d = decide({ util, have: m.have, want, peak, observedMs: now - c.first, holdMs, money, bills, ticksToBill, canLower: Array.isArray(r.contracts), urgent, mult, keepWhy: m.mode === "pre" ? "keeping spare for the batteries before NPC power x" + ev.mult : null });
       const where = regionName(region);
       const row = { region, util, have: m.have, need: m.need, want, kind: d.kind };
+      if (util === "power" && (powerHolds.get(region) ?? 0) > r.tick && d.kind === "raise") {
+        return { ...row, text: "Held by endgame achievement pass", tone: "muted" };
+      }
       if (d.kind === "raise" || d.kind === "lower") {
         if (now < c.retryAt)
           return { ...row, text: "Retrying in " + Math.ceil((c.retryAt - now) / 1000) + " s", tone: "warn" };
@@ -9696,6 +10114,8 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       },
       raiseRoom,
       ask,
+      holdPower,
+      clearHold,
       _measure: measure,
       _want: wantOf,
       _decide: decide,
@@ -10244,6 +10664,14 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     const { modId, usedCells, fleetCells, freeModules } = core.modules;
     const h = core.h;
     const CELLS = ["0,-1", "1,-1", "-1,0", "1,0", "-1,1", "0,1"];
+    const HEX_EDGES = [
+      ["0,-1", 0, "1,-1", 3],
+      ["1,-1", 5, "1,0", 2],
+      ["1,0", 4, "0,1", 1],
+      ["0,1", 3, "-1,1", 0],
+      ["-1,1", 2, "-1,0", 5],
+      ["-1,0", 1, "0,-1", 4]
+    ];
     const FLEET_CELLS = ["0", "1"];
     const FLEET_KINDS = new Set([61, 62]);
     const CELL_NAME = { "0,-1": "upper left", "1,-1": "upper right", "-1,0": "left", "1,0": "right", "-1,1": "lower left", "0,1": "lower right" };
@@ -10259,6 +10687,10 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     const MD_PER_QUIRK_H = 7200 / 240;
     const COST = [1000, 1e4, 1e5];
     const FUEL_ITEM = core.FUEL_ITEM ?? 60;
+    const INSPIRATION_ITEM = 135, MANIFEST_SEAL_ITEM = 138, TUNE_INSP_COST = 1500, TUNE_SEAL_COST = 1;
+    const COLORS = ["b", "r", "g", "y"];
+    const COLOR_NAME = { b: "Blue", r: "Red", g: "Green", y: "Yellow" };
+    const sealStock = (st) => core.achievements?.totalStock?.(st, MANIFEST_SEAL_ITEM) ?? (Number(st?.items?.[MANIFEST_SEAL_ITEM]) || 0) + Object.values(st?.stock ?? {}).reduce((a, r) => a + (Number(r?.[MANIFEST_SEAL_ITEM]) || 0), 0);
     const qf = (q) => 0.95 + 0.19 * q / (q + 10);
     const succ = (tier, focus, bonus) => Math.min(95, Math.floor(([90, 70, 50][tier] - 5 * focus) * (100 + bonus) / 100));
     const layoutKey = (b, mods) => b + JSON.stringify(mods);
@@ -10267,12 +10699,72 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     const drawsPct = (g) => usedCells(g).length ? drawsMemo.get(layoutKey(g.building, curMods(g))) ?? 100 : 100;
     const MAX_FAILS = 3;
     const cfg = { cycleMs: 5000, confirmMs: 1e4, backoffMs: 5000, margin: 0.02, replanMs: 60000 };
-    const conf = { on: true, fleet: true };
+    const conf = { on: true, fleet: true, achievements: true, tuneResonator: false };
     const usd = (c) => (c < 0 ? "−$" : "$") + Math.abs(c / 100).toLocaleString("en-US", { maximumFractionDigits: 2 });
     const same = (a, b) => a != null && b != null && String(a) === String(b);
     const movable = (d) => KNOWN.has(d.kind);
     const pctOf = (d, k) => (d?.quirks ?? []).filter((q) => q?.kind === k).reduce((a, q) => a + (k === "Insightful" ? q.pct ?? 0 : 1), 0);
-    function plan(st, catalog, engine, { margin = cfg.margin, fleet = conf.fleet } = {}) {
+    function achievementLayout(st, groups, pool, def) {
+      const unlocked = core.achievements?.unlockedSet?.(st) ?? new Set;
+      if (!unlocked.has(21)) {
+        const isSpec = (id, b) => (def(id)?.quirks ?? []).some((q) => q?.kind === "Specialist" && Number(q.building) === Number(b));
+        for (const g of groups) {
+          if (g.fleet || g.lab || !g.open.length)
+            continue;
+          if (Object.values(g.fixed).some((id) => !isSpec(id, g.building)))
+            continue;
+          const cands = pool.filter((id) => isSpec(id, g.building));
+          if (cands.length >= g.open.length) {
+            return { achId: 21, group: g, cells: Object.fromEntries(g.open.map((c, i) => [c, cands[i]])) };
+          }
+        }
+      }
+      if (!unlocked.has(29)) {
+        const sidesOf = (id) => {
+          const s = def(id)?.sides;
+          return typeof s === "string" && s.length === 6 ? s : null;
+        };
+        const sideCands = pool.filter((id) => sidesOf(id) != null);
+        if (sideCands.length >= 6) {
+          const edgesOk = (placed) => HEX_EDGES.every(([a, sa, b, sb]) => !((a in placed) && (b in placed)) || sidesOf(placed[a])[sa] === sidesOf(placed[b])[sb]);
+          for (const g of groups) {
+            if (g.fleet || g.lab || g.open.length + Object.keys(g.fixed).length !== 6)
+              continue;
+            if (Object.values(g.fixed).some((id) => !sidesOf(id)) || !edgesOk(g.fixed))
+              continue;
+            const placed = { ...g.fixed }, used = new Set(Object.values(g.fixed));
+            let visits = 0, solved = null;
+            const dfs = (idx) => {
+              if (solved || ++visits > 5000)
+                return;
+              if (idx === g.open.length) {
+                solved = Object.fromEntries(g.open.map((c) => [c, placed[c]]));
+                return;
+              }
+              const cell = g.open[idx];
+              for (const id of sideCands) {
+                if (used.has(id))
+                  continue;
+                placed[cell] = id;
+                if (edgesOk(placed)) {
+                  used.add(id);
+                  dfs(idx + 1);
+                  used.delete(id);
+                  if (solved)
+                    return;
+                }
+                delete placed[cell];
+              }
+            };
+            dfs(0);
+            if (solved)
+              return { achId: 29, group: g, cells: solved };
+          }
+        }
+      }
+      return null;
+    }
+    function plan(st, catalog, engine, { margin = cfg.margin, fleet = conf.fleet, achievements = conf.achievements, tuneResonator = conf.tuneResonator } = {}) {
       const items = new Map((catalog.items ?? []).map((i) => [i.id, i.base_value ?? 0]));
       const recipes = new Map((catalog.recipes ?? []).map((r) => [r.id, r]));
       const bName = new Map((catalog.buildings ?? []).map((b) => [b.id, b.name]));
@@ -10300,8 +10792,12 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         const f = p.context ?? 0, s0 = succ(p.tier, f, bonus0), s1 = succ(p.tier, f, bonus1);
         return s1 > 0 ? a + 7200 / projTicks(p.product) * COST[p.tier] * (1 - s0 / s1) : a;
       }, 0);
+      const hqSpeed = core.hq?.productionSpeedBonus?.(st, catalog) ?? 0;
+      const calBonus = core.hq?.calibratorQualityBonus?.(st, catalog) ?? 0;
+      const fleetFuelBase = core.hq?.fleetFuelBonus?.(st, catalog) ?? 0;
+      const fleetSpdBonus = core.hq?.fleetSpeedBonus?.(st, catalog) ?? 0;
       const fuelBase = items.get(FUEL_ITEM) ?? 0;
-      const baseFleetSpd = Math.min(Math.max(0, Number(st.fleet_speed) || 0), 4) * 25;
+      const baseFleetSpd = Math.min(Math.max(0, Number(st.fleet_speed) || 0), 4) * 25 + fleetSpdBonus;
       const truckShips = (st.shipments ?? []).filter((s) => (s.trucks ?? 0) > 0).map((s) => {
         const hops = hopsOf(s.from_region ?? s.region ?? 0, s.corp_region ?? 0);
         const transit = Math.max(1, s.transit || s.remaining || Math.floor(240 * hops * 100 / (100 + baseFleetSpd)));
@@ -10310,7 +10806,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         return { hops, tripsH, trucks: s.trucks, cargoVal };
       });
       const fleetValue = (layout) => {
-        let cut = 0, spdBonus = 0;
+        let cut = fleetFuelBase, spdBonus = 0;
         for (const id of Object.values(layout)) {
           const d = def(id);
           if (!d || !FLEET_KINDS.has(d.kind))
@@ -10320,11 +10816,12 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
           if (d.kind === 61)
             spdBonus += Math.max(0, 15 - (d.ticks_bonus ?? 0));
         }
+        const baseCut = Math.min(50, fleetFuelBase);
         cut = Math.min(50, cut);
         let u = 0;
         for (const s of truckShips) {
-          if (cut > 0)
-            u += s.tripsH * (Math.floor(5 * s.hops) - Math.floor(5 * s.hops * (100 - cut) / 100)) * fuelBase;
+          if (cut > baseCut)
+            u += s.tripsH * (Math.floor(5 * s.hops * (100 - baseCut) / 100) - Math.floor(5 * s.hops * (100 - cut) / 100)) * fuelBase;
           if (spdBonus > 0) {
             const perTruckVal = s.cargoVal > 0 ? s.cargoVal / Math.max(1, s.trucks) * 0.02 : 100;
             u += s.tripsH * ((100 + baseFleetSpd + spdBonus) / (100 + baseFleetSpd) - 1) * perTruckVal;
@@ -10340,8 +10837,9 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
           m = mdSaved(g.bonus, g.bonus + sumQ(layout, "Insightful"));
         else {
           const r = report(g.building, layout), rc = g.rc, bd = bOf.get(g.building);
-          const t = Math.max(1, Math.floor(rc.ticks * 100 / (100 + r.speed)));
-          const q0 = rc.quality ?? 0, qm = (item) => retail.has(item) ? qf(q0 + r.quality / 100) / qf(0) : 1;
+          const t = Math.max(1, Math.floor(rc.ticks * 100 / (100 + r.speed + hqSpeed)));
+          const q0 = rc.quality ?? 0, calCount = calBonus ? Object.values(layout).filter((id) => def(id)?.kind === 132).length : 0;
+          const qm = (item) => retail.has(item) ? qf(q0 + (r.quality + calCount * calBonus) / 100) / qf(0) : 1;
           u = g.count * g.rate * 7200 / t * (worth(rc.outputs, qm) * r.outputs_pct / 100 - worth(rc.inputs) * r.inputs_pct / 100) - g.count * ((bd?.draws?.power ?? 0) * POWER_CPH + (bd?.draws?.water ?? 0) * WATER_CPH) * r.draws_pct / 100;
           m = MD_PER_QUIRK_H * sumQ(layout, "Instrumented");
         }
@@ -10508,8 +11006,9 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         curM += pn.m;
         topM += pb.m;
       });
-      const adopt = top - cur > 0.000001 && top - cur >= margin * Math.abs(cur) || top - cur > -0.000001 && topM - curM > 0.000001;
-      const target = Object.fromEntries(groups.map((g) => [g.id, { ...g.fixed, ...adopt ? bestCells[g.id] : g.cur }]));
+      const achPlan = achievements && st.achievements != null ? achievementLayout(st, groups, pool, def) : null;
+      const adopt = !!achPlan || top - cur > 0.000001 && top - cur >= margin * Math.abs(cur) || top - cur > -0.000001 && topM - curM > 0.000001;
+      const target = Object.fromEntries(groups.map((g) => [g.id, { ...g.fixed, ...achPlan ? g.id === achPlan.group.id ? achPlan.cells : g.cur : adopt ? bestCells[g.id] : g.cur }]));
       const where = new Map;
       for (const g of groups)
         for (const [cell, m] of Object.entries(g.cur))
@@ -10547,13 +11046,64 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         ...moves.filter((x) => x.from).map((x) => x.from.group === "fleet" ? { msg: { type: "RemoveFleetModule", slot: Number(x.from.cell) }, module: x.module, text: "remove " + x.text } : { msg: { type: "RemoveModule", group: x.from.group, cell: x.from.cell }, module: x.module, text: "remove " + x.text }),
         ...moves.filter((x) => x.to).map((x) => x.to.group === "fleet" ? { msg: { type: "InstallFleetModule", slot: Number(x.to.cell), module: x.module }, module: x.module, text: "install " + x.text } : { msg: { type: "InstallModule", group: x.to.group, cell: x.to.cell, module: x.module }, module: x.module, text: "install " + x.text })
       ];
+      if (tuneResonator && !steps.length && (st.items?.[INSPIRATION_ITEM] ?? 0) >= TUNE_INSP_COST && sealStock(st) >= TUNE_SEAL_COST) {
+        const countCouplings = (layout, cell, color) => {
+          let hits = 0;
+          for (const [a, , b, sb] of HEX_EDGES) {
+            if (a !== cell)
+              continue;
+            const nbId = layout[b];
+            if (nbId != null && def(nbId)?.sides?.[sb] === color)
+              hits++;
+          }
+          return hits;
+        };
+        for (const g of groups) {
+          if (g.fleet || g.lab)
+            continue;
+          const lay = target[g.id] ?? {};
+          for (const [cell, m] of Object.entries(lay)) {
+            const d = def(m);
+            if (!d?.tunable)
+              continue;
+            const curColor = d.sides?.[0] ?? null;
+            const curMatches = curColor ? countCouplings(lay, cell, curColor) : 0;
+            let bestColor = null, bestMatches = curMatches;
+            for (const c of COLORS) {
+              if (c === curColor)
+                continue;
+              const mc = countCouplings(lay, cell, c);
+              if (mc > bestMatches) {
+                bestMatches = mc;
+                bestColor = c;
+              }
+            }
+            if (bestColor) {
+              const name = d.name || mw.name(d);
+              moves.push({
+                module: m,
+                from: { group: g.id, cell },
+                to: { group: g.id, cell },
+                text: name + ": tune " + (COLOR_NAME[curColor] ?? curColor ?? "?") + " → " + COLOR_NAME[bestColor],
+                why: gname(g.id) + " " + curMatches + " → " + bestMatches + " couplings (1,500 Insp + 1 Seal)"
+              });
+              steps.push({ msg: { type: "TuneModule", module: m, color: bestColor }, module: m, text: "tune " + name + " to " + COLOR_NAME[bestColor] });
+              break;
+            }
+          }
+          if (steps.length)
+            break;
+        }
+      }
       return { target, moves, steps, cur, best: adopt ? top : cur, top, curM, topM, rows, adopt, drawsPct: drawsOut };
     }
     const isFleetStep = (s) => s.msg.type === "RemoveFleetModule" || s.msg.type === "InstallFleetModule";
     const isRemoveStep = (s) => s.msg.type === "RemoveModule" || s.msg.type === "RemoveFleetModule";
+    const isTuneStep = (s) => s.msg.type === "TuneModule";
     const cellOf = (st, s) => isFleetStep(s) ? fleetCells(st).find(([slot]) => Number(slot) === Number(s.msg.slot))?.[1] ?? null : modId(st.groups?.[s.msg.group]?.modules?.[s.msg.cell]);
-    const done = (st, s) => isRemoveStep(s) ? !same(cellOf(st, s), s.module) : same(cellOf(st, s), s.module);
-    const valid = (st, s) => isRemoveStep(s) ? same(cellOf(st, s), s.module) : cellOf(st, s) == null && freeModules(st).some((d) => same(d.id, s.module));
+    const defOf = (st, id) => st?.module_defs?.[id] ?? st?.module_defs?.[String(id)] ?? null;
+    const done = (st, s) => isTuneStep(s) ? defOf(st, s.module)?.sides === s.msg.color.repeat(6) : isRemoveStep(s) ? !same(cellOf(st, s), s.module) : same(cellOf(st, s), s.module);
+    const valid = (st, s) => isTuneStep(s) ? !!defOf(st, s.module)?.tunable && (st?.items?.[INSPIRATION_ITEM] ?? 0) >= TUNE_INSP_COST && sealStock(st) >= TUNE_SEAL_COST && defOf(st, s.module)?.sides !== s.msg.color.repeat(6) : isRemoveStep(s) ? same(cellOf(st, s), s.module) : cellOf(st, s) == null && freeModules(st).some((d) => same(d.id, s.module));
     let unloaded = false, busy = false, loopTimer = null, job = null, fails = 0, retryAt = 0, lastSig = "", lastAt = 0;
     const info = { note: "Starting", cur: null, best: null, moves: [] };
     const log = [];
@@ -10572,9 +11122,13 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     const midMove = () => !!job && job.steps.some((s) => (s.msg.type === "InstallModule" || s.msg.type === "InstallFleetModule") && job.removed.has(s.module));
     const sigOf = (st) => JSON.stringify([
       Object.entries(st.groups ?? {}).map(([id, g]) => [id, g.count, g.recipe, g.paused, g.modules]),
-      Object.keys(st.module_defs ?? {}),
+      Object.entries(st.module_defs ?? {}).map(([id, d]) => [id, d?.sides]),
       st.fleet_modules,
       st.fleet_speed,
+      st.hq?.nodes,
+      st.achievements,
+      (st.items?.[INSPIRATION_ITEM] ?? 0) >= TUNE_INSP_COST,
+      sealStock(st) >= TUNE_SEAL_COST,
       (st.shipments ?? []).filter((s) => (s.trucks ?? 0) > 0).map((s) => [s.from_region ?? s.region ?? 0, s.corp_region ?? 0, s.trucks, s.transit])
     ]);
     async function step(now = Date.now()) {
@@ -10708,6 +11262,18 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       render();
       return on;
     }
+    function setTuneResonator(on) {
+      on = !!on;
+      if (conf.tuneResonator === on)
+        return on;
+      conf.tuneResonator = on;
+      save();
+      lastSig = "";
+      note("info", "Tune Resonator " + (on ? "on" : "off"));
+      ensureLoop();
+      render();
+      return on;
+    }
     const status = () => (conf.on ? "on" : "off") + ": " + (info.cur != null ? usd(info.cur) + "/h from modules, best " + usd(info.best) + "/h" : "") + (info.moves.length ? "; " + info.moves.length + " move(s) pending" : "") + (info.note ? "; " + info.note : "");
     const CSS = ".am-box{margin:0 0 12px;padding:10px 12px;border:1px solid var(--border,rgba(255,255,255,.12));border-radius:8px;background:var(--surface-2,rgba(255,255,255,.03));font-size:12px;line-height:1.45}" + ".am-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.am-val{color:var(--ink-2,#b6b6ba);font-variant-numeric:tabular-nums}" + ".am-sw{display:inline-flex;align-items:center;gap:6px;cursor:pointer;user-select:none;font-weight:600}.am-sw input{position:absolute;opacity:0;width:0;height:0}" + ".am-opt{display:inline-flex;align-items:center;gap:5px;cursor:pointer;user-select:none;color:var(--ink-2,#b6b6ba)}" + ".am-track{width:26px;height:14px;border-radius:7px;background:var(--surface-3,#27272a);border:1px solid var(--border,rgba(255,255,255,.18));position:relative;transition:background .15s}" + '.am-track::after{content:"";position:absolute;top:1px;left:1px;width:10px;height:10px;border-radius:50%;background:var(--ink-2,#b6b6ba);transition:transform .15s}' + ".am-sw input:checked+.am-track{background:var(--status-good,#22b573);border-color:transparent}.am-sw input:checked+.am-track::after{transform:translateX(12px);background:#fff}" + ".am-sw input:focus-visible+.am-track{outline:2px solid var(--accent,#5b8def);outline-offset:2px}" + ".am-list{margin:6px 0 0;padding-left:18px}.am-muted{color:var(--muted,#808086)}" + "@media (prefers-reduced-motion:reduce){.am-track,.am-track::after{transition:none}}";
     let styleEl = null, domOff = null, box = null, mounted = false, uiSig = "";
@@ -10729,17 +11295,19 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       if (!box) {
         const input = h("input", { type: "checkbox", role: "switch", "aria-label": "Auto modules", onchange: (e) => set(e.target.checked) });
         const fleetIn = h("input", { type: "checkbox", "aria-label": "Include fleet", "data-am": "fleet", onchange: (e) => setFleet(e.target.checked) });
-        box = h("div", { class: "am-box", "data-am": "box" }, h("div", { class: "am-head" }, h("label", { class: "am-sw", title: "Arrange the modules over the group sockets for the most value per hour" }, input, h("span", { class: "am-track" }), h("span", {}, "Auto modules")), h("label", { class: "am-opt", title: "Include the 2 Fleet sockets on Logistics (Overclock and Refiner modules)" }, fleetIn, h("span", {}, "Include fleet")), h("span", { class: "am-val", "data-am": "val" })), h("div", { class: "am-muted", "data-am": "note", "aria-live": "polite" }), h("ul", { class: "am-list", "data-am": "moves" }), h("ul", { class: "am-list am-muted", "data-am": "log" }));
+        const tuneIn = h("input", { type: "checkbox", "aria-label": "Tune Resonator", "data-am": "tune", onchange: (e) => setTuneResonator(e.target.checked) });
+        box = h("div", { class: "am-box", "data-am": "box" }, h("div", { class: "am-head" }, h("label", { class: "am-sw", title: "Arrange the modules over the group sockets for the most value per hour" }, input, h("span", { class: "am-track" }), h("span", {}, "Auto modules")), h("label", { class: "am-opt", title: "Include the 2 Fleet sockets on Logistics (Overclock and Refiner modules)" }, fleetIn, h("span", {}, "Include fleet")), h("label", { class: "am-opt", title: "Automatically tune a tunable Harmonic Resonator (1,500 Inspiration + 1 Manifest Seal) when another color gives more couplings" }, tuneIn, h("span", {}, "Tune Resonator")), h("span", { class: "am-val", "data-am": "val" })), h("div", { class: "am-muted", "data-am": "note", "aria-live": "polite" }), h("ul", { class: "am-list", "data-am": "moves" }), h("ul", { class: "am-list am-muted", "data-am": "log" }));
         uiSig = "";
       }
       if (box.previousElementSibling !== head)
         head.after(box);
-      const sig = JSON.stringify([conf.on, conf.fleet, info, log]);
+      const sig = JSON.stringify([conf.on, conf.fleet, conf.tuneResonator, info, log]);
       if (sig === uiSig)
         return;
       uiSig = sig;
       box.querySelector('input[role="switch"]').checked = conf.on;
       box.querySelector('[data-am="fleet"]').checked = conf.fleet;
+      box.querySelector('[data-am="tune"]').checked = conf.tuneResonator;
       box.querySelector('[data-am="val"]').textContent = info.cur != null ? "Modules add " + usd(info.cur) + "/h now · best " + usd(info.best) + "/h" + (info.bestM ? " (MD " + info.curM.toFixed(0) + " → " + info.bestM.toFixed(0) + "/h, tie-break only)" : "") : "";
       const nt = box.querySelector('[data-am="note"]');
       nt.textContent = info.note || "";
@@ -10764,10 +11332,13 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         conf.on = o.on;
       if (typeof o?.fleet === "boolean")
         conf.fleet = o.fleet;
+      if (typeof o?.tuneResonator === "boolean")
+        conf.tuneResonator = o.tuneResonator;
     }
     W.autoModules = {
       set,
       setFleet,
+      setTuneResonator,
       stop: () => set(false),
       status,
       cfg,
@@ -10780,7 +11351,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         const r = read(true);
         return r?.engine?.moduleReport ? plan(r.st, r.catalog, r.engine) : null;
       },
-      exportCfg: () => ({ on: conf.on, fleet: conf.fleet }),
+      exportCfg: () => ({ on: conf.on, fleet: conf.fleet, tuneResonator: conf.tuneResonator }),
       importCfg(o) {
         const applied = [], skipped = [];
         if (typeof o?.on === "boolean") {
@@ -10792,11 +11363,29 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
           setFleet(o.fleet);
           applied.push("fleet");
         }
+        if (typeof o?.tuneResonator === "boolean") {
+          setTuneResonator(o.tuneResonator);
+          applied.push("tuneResonator");
+        }
         return { applied, skipped };
       },
       _plan: plan,
       _step: step,
       _info: info,
+      _achievementLayout: (st, catalog) => {
+        const defs = st.module_defs ?? {};
+        const def = (id) => defs[id] ?? defs[String(id)] ?? null;
+        const groups = Object.entries(st.groups ?? {}).filter(([, g]) => g.count > 0 && !g.paused && g.recipe != null).map(([id, g]) => {
+          const fixed = {}, cur = {};
+          for (const [cell, m] of usedCells(g)) {
+            const d = def(modId(m));
+            (d && movable(d) ? cur : fixed)[cell] = modId(m);
+          }
+          return { id: Number(id), building: g.building, fixed, cur, open: CELLS.filter((c) => !(c in fixed)) };
+        });
+        const pool = [...freeModules(st).filter(movable).map((d) => d.id), ...groups.flatMap((g) => Object.values(g.cur))];
+        return achievementLayout(st, groups, pool, def);
+      },
       _unload() {
         unloaded = true;
         loopTimer?.();
@@ -11220,6 +11809,424 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     return W.autoCourier;
   }
 
+  // src/features/auto-hq.js
+  var HQ_PRESETS = Object.freeze({
+    autopilot: {
+      id: "autopilot",
+      label: "Autopilot",
+      order: [11, 12, 22, 23, 1, 2, 3, 6, 7, 8, 24, 15]
+    },
+    manual: {
+      id: "manual",
+      label: "Manual",
+      order: [11, 12, 13, 22, 24, 23, 15, 18, 14, 1, 2, 3]
+    },
+    pureRetail: {
+      id: "pureRetail",
+      label: "Pure Retail",
+      order: [11, 12, 13, 22, 24, 23, 1, 2, 3, 14, 15]
+    }
+  });
+  function createAutoHq(core) {
+    const W = typeof window !== "undefined" ? window : globalThis;
+    if (!core)
+      throw new Error("the shared core did not load");
+    if (!core.hq)
+      throw new Error("core.hq did not load");
+    const HAS_DOM = typeof document !== "undefined" && !!document.body;
+    const KEY = "autoHq.v1", TAG = "HQ";
+    if (W.autoHq?._unload)
+      W.autoHq._unload();
+    const { h, hq } = core;
+    const MAX_FAILS = 3;
+    const cfg = { cycleMs: 1e4, confirmMs: 1e4, backoffMs: 5000 };
+    const conf = { on: false, preset: "autopilot", maxLevel: 91, reserveCash: 0 };
+    const usd = (c) => (c < 0 ? "−$" : "$") + Math.abs(c / 100).toLocaleString("en-US", { maximumFractionDigits: 0 });
+    function resolveTile(st, catalog, order) {
+      for (const id of order) {
+        if (hq.isTileMaxed(st, catalog, id))
+          continue;
+        let cur = hq.tileById(catalog, id);
+        const seen = new Set;
+        while (cur && cur.requires != null && !hq.isTileMaxed(st, catalog, cur.requires)) {
+          if (seen.has(cur.id))
+            break;
+          seen.add(cur.id);
+          cur = hq.tileById(catalog, cur.requires);
+        }
+        if (cur && !hq.isTileMaxed(st, catalog, cur.id))
+          return cur;
+      }
+      return null;
+    }
+    function plan(st, catalog, opts = {}) {
+      if (!st || !catalog) {
+        return { action: null, note: "Waiting for the game", level: 1, bought: 0, pointsFree: 0, pointsSpent: 0, nextTile: null, nextCost: null, levelCost: null };
+      }
+      const presetId = typeof opts.preset === "string" && HQ_PRESETS[opts.preset] ? opts.preset : conf.preset;
+      const preset = HQ_PRESETS[presetId] ?? HQ_PRESETS.autopilot;
+      const maxLevel = Number.isFinite(opts.maxLevel) ? Math.max(1, Math.min(99, Math.floor(opts.maxLevel))) : conf.maxLevel;
+      const reserveCash = Number.isFinite(opts.reserveCash) ? Math.max(0, opts.reserveCash) : conf.reserveCash;
+      const reserves = opts.reserves !== undefined ? opts.reserves : core.reserves?.merged?.() ?? null;
+      const reservesBusy = opts.reservesBusy !== undefined ? opts.reservesBusy : !!core.reserves?.anyBusy?.();
+      const bought = hq.bought(st);
+      const level = hq.level(st);
+      const pointsSpent = hq.pointsSpent(st, catalog);
+      const pointsFree = hq.pointsFree(st, catalog);
+      const levelCost = hq.nextLevelCostCents(st, catalog);
+      const nextTile = resolveTile(st, catalog, preset.order);
+      if (!nextTile || pointsSpent >= 98) {
+        return {
+          action: null,
+          note: "HQ " + preset.label + " plan complete (" + pointsSpent + "/98 pts)",
+          level,
+          bought,
+          pointsFree,
+          pointsSpent,
+          nextTile: null,
+          nextCost: null,
+          levelCost
+        };
+      }
+      const curNodes = hq.nodeCount(st, nextTile.id);
+      const totalNodes = nextTile.costs?.length ?? 0;
+      const nodeCost = hq.nextNodeCost(st, catalog, nextTile.id);
+      if (nodeCost != null && pointsFree >= nodeCost) {
+        return {
+          action: {
+            kind: "pick",
+            chain: nextTile.id,
+            name: nextTile.name,
+            nodeCost,
+            prevNodes: curNodes,
+            msg: { type: "PickHqNode", chain: nextTile.id }
+          },
+          note: "Next: pick " + nextTile.name + " (" + (curNodes + 1) + "/" + totalNodes + ", " + nodeCost + " pt)",
+          level,
+          bought,
+          pointsFree,
+          pointsSpent,
+          nextTile,
+          nextCost: nodeCost,
+          levelCost
+        };
+      }
+      if (level >= maxLevel || levelCost == null) {
+        const msg = level >= 99 ? "HQ is at max level 99" : "At max level cap (" + level + "/" + maxLevel + ")";
+        return { action: null, note: msg, level, bought, pointsFree, pointsSpent, nextTile, nextCost: nodeCost, levelCost };
+      }
+      if (reservesBusy) {
+        return { action: null, note: "Waiting: another module holds a reserve lock", level, bought, pointsFree, pointsSpent, nextTile, nextCost: nodeCost, levelCost };
+      }
+      const money = Number(st.items?.[0]) || 0;
+      const floor = Math.max(reserveCash * 100, Number(reserves?.moneyFloor ?? reserves?.money) || 0);
+      if (money < floor + levelCost) {
+        return {
+          action: null,
+          note: "Needs " + usd(levelCost) + " for Lv " + (level + 1) + (floor > 0 ? " (+ " + usd(floor) + " floor)" : "") + "; have " + usd(money),
+          level,
+          bought,
+          pointsFree,
+          pointsSpent,
+          nextTile,
+          nextCost: nodeCost,
+          levelCost
+        };
+      }
+      return {
+        action: {
+          kind: "buy",
+          level: level + 1,
+          costCents: levelCost,
+          prevBought: bought,
+          msg: { type: "BuyHqLevel" }
+        },
+        note: "Next: buy HQ Lv " + (level + 1) + " (" + usd(levelCost) + ") for " + nextTile.name,
+        level,
+        bought,
+        pointsFree,
+        pointsSpent,
+        nextTile,
+        nextCost: nodeCost,
+        levelCost
+      };
+    }
+    let unloaded = false, busy = false, loopTimer = null, fails = 0, retryAt = 0;
+    const info = { note: "Off", level: 1, pointsFree: 0, pointsSpent: 0, nextTile: null, nextCost: null, levelCost: null };
+    const log = [];
+    const note = (kind, text) => {
+      core.ledger.add(TAG, kind, text);
+      log.push(new Date().toLocaleTimeString() + " " + text);
+      if (log.length > 12)
+        log.shift();
+    };
+    function read(fresh = false) {
+      const { ws, st, catalog } = core.walk(fresh);
+      if (!st || !catalog)
+        return null;
+      return { ws, st, catalog, wsOpen: ws?.readyState === 1, mutTick: st.ssi?.last_user_mutation_tick ?? 0 };
+    }
+    async function step(now = Date.now()) {
+      if (busy || unloaded)
+        return;
+      busy = true;
+      try {
+        const r = read(true);
+        if (!r) {
+          info.note = "Waiting for the game";
+          return;
+        }
+        const p = plan(r.st, r.catalog);
+        Object.assign(info, {
+          level: p.level,
+          pointsFree: p.pointsFree,
+          pointsSpent: p.pointsSpent,
+          nextTile: p.nextTile ? { id: p.nextTile.id, name: p.nextTile.name, have: hq.nodeCount(r.st, p.nextTile.id), total: p.nextTile.costs?.length ?? 0 } : null,
+          nextCost: p.nextCost,
+          levelCost: p.levelCost,
+          note: conf.on ? p.note : "Off"
+        });
+        if (!conf.on || !p.action)
+          return;
+        if (now < retryAt) {
+          info.note = "Retrying in " + Math.ceil((retryAt - now) / 1000) + " s";
+          return;
+        }
+        if (!r.wsOpen) {
+          info.note = "Waiting for the game connection";
+          return;
+        }
+        const a = p.action;
+        const d0 = core.markSend(r.mutTick);
+        r.ws.send(JSON.stringify(a.msg));
+        const pred = a.kind === "pick" ? (x) => hq.nodeCount(x.st, a.chain) > a.prevNodes : (x) => hq.bought(x.st) > a.prevBought;
+        let ok = null;
+        try {
+          ok = await core.waitConfirm({ read, d0, timeoutMs: cfg.confirmMs, pred, closed: () => {
+            throw new Error("socket closed");
+          } });
+        } catch {
+          ok = null;
+        }
+        if (ok) {
+          fails = 0;
+          retryAt = 0;
+          const msg = a.kind === "pick" ? "picked " + a.name + " (" + a.nodeCost + " pt)" : "bought HQ Lv " + a.level + " (" + usd(a.costCents) + ")";
+          note("action", msg);
+        } else if (core.link().state === "open") {
+          fails++;
+          retryAt = now + Math.min(60000, cfg.backoffMs * 2 ** fails);
+          note("fail", "not confirmed: " + a.msg.type + " (" + fails + "/" + MAX_FAILS + ")");
+          if (fails >= MAX_FAILS) {
+            fails = 0;
+            retryAt = now + 600000;
+            note("fail", "the server did not apply " + MAX_FAILS + " HQ actions in a row; trying again in 10 min");
+          }
+        }
+      } catch (e) {
+        console.error("[autoHq]", e);
+      } finally {
+        busy = false;
+        render();
+        ensureLoop();
+      }
+    }
+    function ensureLoop() {
+      const want = conf.on && !unloaded;
+      if (want && !loopTimer)
+        loopTimer = core.every(cfg.cycleMs, step);
+      else if (!want && loopTimer) {
+        loopTimer();
+        loopTimer = null;
+      }
+    }
+    function save() {
+      core.settings(KEY).save(conf);
+    }
+    function set(on) {
+      on = !!on;
+      if (conf.on === on)
+        return on;
+      conf.on = on;
+      save();
+      fails = 0;
+      retryAt = 0;
+      note("info", "Auto HQ " + (on ? "on" : "off"));
+      ensureLoop();
+      render();
+      if (on)
+        step();
+      return on;
+    }
+    function setPreset(id) {
+      if (!HQ_PRESETS[id] || conf.preset === id)
+        return conf.preset;
+      conf.preset = id;
+      save();
+      note("info", "HQ preset: " + HQ_PRESETS[id].label);
+      render();
+      return conf.preset;
+    }
+    function setMaxLevel(v) {
+      const n = Number(v);
+      if (!Number.isFinite(n) || n < 1)
+        return conf.maxLevel;
+      conf.maxLevel = Math.max(1, Math.min(99, Math.floor(n)));
+      save();
+      render();
+      return conf.maxLevel;
+    }
+    function setReserveCash(v) {
+      const n = Number(v);
+      if (!Number.isFinite(n) || n < 0)
+        return conf.reserveCash;
+      conf.reserveCash = Math.floor(n);
+      save();
+      render();
+      return conf.reserveCash;
+    }
+    const status = () => (conf.on ? "on" : "off") + ": " + (info.note || "ready");
+    const CSS = ".ahq-box{margin:0 0 12px;padding:10px 12px;border:1px solid var(--border,rgba(255,255,255,.12));border-radius:8px;background:var(--surface-2,rgba(255,255,255,.03));font-size:12px;line-height:1.45}" + ".ahq-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.ahq-val{color:var(--ink-2,#b6b6ba);font-variant-numeric:tabular-nums}" + ".ahq-sw{display:inline-flex;align-items:center;gap:6px;cursor:pointer;user-select:none;font-weight:600}.ahq-sw input{position:absolute;opacity:0;width:0;height:0}" + ".ahq-track{width:26px;height:14px;border-radius:7px;background:var(--surface-3,#27272a);border:1px solid var(--border,rgba(255,255,255,.18));position:relative;transition:background .15s}" + '.ahq-track::after{content:"";position:absolute;top:1px;left:1px;width:10px;height:10px;border-radius:50%;background:var(--ink-2,#b6b6ba);transition:transform .15s}' + ".ahq-sw input:checked+.ahq-track{background:var(--status-good,#22b573);border-color:transparent}.ahq-sw input:checked+.ahq-track::after{transform:translateX(12px);background:#fff}" + ".ahq-sw input:focus-visible+.ahq-track{outline:2px solid var(--accent,#5b8def);outline-offset:2px}" + ".ahq-ctl{display:inline-flex;align-items:center;gap:4px;color:var(--ink-2,#b6b6ba)}" + ".ahq-ctl select,.ahq-ctl input{padding:2px 5px;border-radius:4px;border:1px solid var(--border,rgba(255,255,255,.18));background:var(--surface-1,#18181b);color:inherit;font:inherit;font-variant-numeric:tabular-nums}" + ".ahq-ctl input{width:52px}" + ".ahq-list{margin:6px 0 0;padding-left:18px}.ahq-muted{color:var(--muted,#808086)}" + "@media (prefers-reduced-motion:reduce){.ahq-track,.ahq-track::after{transition:none}}";
+    let styleEl = null, domOff = null, box = null, mounted = false, uiSig = "";
+    function hqPanel() {
+      return document.querySelector("section.panel > .panel-head.hq-head")?.parentElement ?? null;
+    }
+    function inject() {
+      if (!HAS_DOM || unloaded || !mounted)
+        return;
+      const panel = hqPanel();
+      if (!panel) {
+        box?.remove();
+        return;
+      }
+      const head = panel.querySelector(":scope > .panel-head");
+      if (!box) {
+        const input = h("input", { type: "checkbox", role: "switch", "aria-label": "Auto HQ", onchange: (e) => set(e.target.checked) });
+        const presetSel = h("select", { "aria-label": "HQ preset", "data-ahq": "preset", onchange: (e) => setPreset(e.target.value) }, ...Object.values(HQ_PRESETS).map((p) => h("option", { value: p.id }, p.label)));
+        const maxIn = h("input", { type: "number", min: 1, max: 99, step: 1, "aria-label": "Max HQ level", "data-ahq": "maxlv", onchange: (e) => setMaxLevel(e.target.value) });
+        box = h("div", { class: "ahq-box", "data-ahq": "box" }, h("div", { class: "ahq-head" }, h("label", { class: "ahq-sw", title: "Automatically buy Headquarters levels and allocate points along the selected path (never resets)" }, input, h("span", { class: "ahq-track" }), h("span", {}, "Auto HQ")), h("label", { class: "ahq-ctl", title: "HQ unlock order preset" }, h("span", {}, "Path"), presetSel), h("label", { class: "ahq-ctl", title: "Stop buying HQ levels once this level is reached" }, h("span", {}, "Max Lv"), maxIn), h("span", { class: "ahq-val", "data-ahq": "val" })), h("div", { class: "ahq-muted", "data-ahq": "note", "aria-live": "polite" }), h("ul", { class: "ahq-list ahq-muted", "data-ahq": "log" }));
+        uiSig = "";
+      }
+      if (box.previousElementSibling !== head)
+        head.after(box);
+      const r = read(true);
+      if (r && !conf.on) {
+        const p = plan(r.st, r.catalog);
+        Object.assign(info, {
+          level: p.level,
+          pointsFree: p.pointsFree,
+          pointsSpent: p.pointsSpent,
+          nextTile: p.nextTile ? { id: p.nextTile.id, name: p.nextTile.name, have: hq.nodeCount(r.st, p.nextTile.id), total: p.nextTile.costs?.length ?? 0 } : null,
+          nextCost: p.nextCost,
+          levelCost: p.levelCost,
+          note: p.note
+        });
+      }
+      const sig = JSON.stringify([conf, info, log]);
+      if (sig === uiSig)
+        return;
+      uiSig = sig;
+      box.querySelector('input[role="switch"]').checked = conf.on;
+      const ps = box.querySelector('[data-ahq="preset"]');
+      if (document.activeElement !== ps)
+        ps.value = conf.preset;
+      const ml = box.querySelector('[data-ahq="maxlv"]');
+      if (document.activeElement !== ml)
+        ml.value = String(conf.maxLevel);
+      box.querySelector('[data-ahq="val"]').textContent = "Lv " + info.level + "/99 · " + info.pointsFree + " free pt(s)" + (info.nextTile ? " · Next: " + info.nextTile.name + " (" + info.nextTile.have + "/" + info.nextTile.total + ")" : "");
+      const nt = box.querySelector('[data-ahq="note"]');
+      nt.textContent = info.note || "";
+      nt.hidden = !info.note;
+      box.querySelector('[data-ahq="log"]').replaceChildren(...log.slice(-6).map((l) => h("li", {}, l)));
+    }
+    const render = () => {
+      if (mounted && !unloaded)
+        inject();
+    };
+    function mountUi() {
+      mounted = true;
+      styleEl = h("style", { id: "ahq-style" }, CSS);
+      document.head.append(styleEl);
+      domOff = core.ui.onDom(inject);
+      inject();
+    }
+    {
+      const o = core.settings(KEY).load();
+      if (typeof o?.on === "boolean")
+        conf.on = o.on;
+      if (typeof o?.preset === "string" && HQ_PRESETS[o.preset])
+        conf.preset = o.preset;
+      if (Number.isFinite(o?.maxLevel))
+        conf.maxLevel = Math.max(1, Math.min(99, Math.floor(o.maxLevel)));
+      if (Number.isFinite(o?.reserveCash))
+        conf.reserveCash = Math.max(0, Math.floor(o.reserveCash));
+    }
+    W.autoHq = {
+      set,
+      stop: () => set(false),
+      setPreset,
+      setMaxLevel,
+      setReserveCash,
+      status,
+      cfg,
+      conf,
+      get running() {
+        return conf.on;
+      },
+      plan: (opts) => {
+        const r = read(true);
+        return r ? plan(r.st, r.catalog, opts) : null;
+      },
+      exportCfg: () => ({ on: conf.on, preset: conf.preset, maxLevel: conf.maxLevel, reserveCash: conf.reserveCash }),
+      importCfg(o) {
+        const applied = [], skipped = [];
+        if (typeof o?.on === "boolean") {
+          set(o.on);
+          applied.push("on");
+        } else
+          skipped.push("on");
+        if (typeof o?.preset === "string" && HQ_PRESETS[o.preset]) {
+          setPreset(o.preset);
+          applied.push("preset");
+        }
+        if (Number.isFinite(o?.maxLevel)) {
+          setMaxLevel(o.maxLevel);
+          applied.push("maxLevel");
+        }
+        if (Number.isFinite(o?.reserveCash)) {
+          setReserveCash(o.reserveCash);
+          applied.push("reserveCash");
+        }
+        return { applied, skipped };
+      },
+      _plan: plan,
+      _step: step,
+      _info: info,
+      _unload() {
+        unloaded = true;
+        loopTimer?.();
+        loopTimer = null;
+        domOff?.();
+        styleEl?.remove();
+        box?.remove();
+        mounted = false;
+      }
+    };
+    ensureLoop();
+    if (HAS_DOM)
+      (async () => {
+        while (!document.querySelector(".primary-navigation")) {
+          if (unloaded)
+            return;
+          await core.sleep(500);
+        }
+        if (unloaded)
+          return;
+        mountUi();
+      })();
+    return W.autoHq;
+  }
+
   // src/core-plan/names.js
   var REGION = 0;
   var MONEY2 = 0;
@@ -11605,8 +12612,9 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         return { wait: "land: " + block };
       if (!v.cottonGroup)
         return { wait: "land: no running Cotton Farm group to add to" };
-      if (v.acresOwned >= ACRE_CAP)
-        return { wait: "land: Heartland cap (" + ACRE_CAP + " acres)" };
+      const acreCap = core.hq?.acreCap?.(v.st, 0, v.catalog) ?? ACRE_CAP;
+      if (v.acresOwned >= acreCap)
+        return { wait: "land: Heartland cap (" + acreCap + " acres)" };
       const farm = v.idB("Farm"), farmCents = P.price(v.bld(farm).cost, v.ownedAll("Farm"), 0);
       const needAcre = v.freeAcres - cfg.bufferAcres < 1;
       const cost = farmCents + (needAcre ? v.nextAcreCents : 0);
@@ -11751,7 +12759,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       try {
         const caps = [ctx.retail?.demandPlanksH > 0 ? ctx.retail.demandPlanksH : null, ctx.retailFail && typeof ctx.retailCap === "number" ? ctx.retailCap / M.engineModel(v.C).wsPerPlank : null].filter((x) => typeof x === "number");
         const planksCap = caps.length ? Math.min(...caps) : undefined;
-        rule = M.landRule(landInput(v, ctx), v.C, { wallCd: PLAN.landRule.wallCd, batchType: PLAN.landRule.batchType, limitDivisor: PLAN.landRule.limitDivisor, cyclesPerHour: ctx.cyclesPerHour ?? cfg.cyclesPerHour, planksCap, cdPerHour: landCdRate(ctx) ?? undefined });
+        rule = M.landRule(landInput(v, ctx), v.C, { wallCd: PLAN.landRule.wallCd, batchType: PLAN.landRule.batchType, limitDivisor: PLAN.landRule.limitDivisor, cyclesPerHour: ctx.cyclesPerHour ?? cfg.cyclesPerHour, planksCap, cdPerHour: landCdRate(ctx) ?? undefined, acreCap: core.hq?.acreCap?.(v.st, 0, v.catalog) ?? ACRE_CAP });
       } catch (e) {
         console.error(e);
       }
@@ -11774,6 +12782,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
           out.L = (PLAN.lategame.conditions ?? []).map((c) => cond(c.id, ...core.plans.check(c, aLg)));
           const l3 = out.L.find((c) => c.id === "L3")?.ok;
           out.lategameStage = l3 && (v.owned("Refinery") >= 1 || out.L.find((c) => c.id === "L4")?.ok) ? "G" : v.unlocked("Refinery") ? "F" : "E";
+          out.achievements = core.achievements?.summary?.(v.st, v.catalog) ?? null;
         }
       }
       if (!stage) {
@@ -12181,6 +13190,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         stage: d?.stage ?? null,
         lategameStage: d?.lategameStage ?? null,
         lategame: d?.L?.map((c) => c.id + " " + (c.ok ? "ok" : "NO") + ": " + c.why) ?? [],
+        achievements: d?.achievements ?? null,
         stopReason,
         start: d?.S?.map((c) => c.id + " " + (c.ok === null ? "?" : c.ok ? "ok" : "NO") + ": " + c.why) ?? [],
         end: d?.E?.map((c) => c.id + " " + (c.ok ? "ok" : "NO") + ": " + c.why) ?? [],
@@ -12613,7 +13623,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     }
     function buildableWs(v, ctx, e, rule) {
       const bd = v.bld(e.id.ws), addBill = cp._billNeed(v, bd.draws?.power ?? 0) - cp._billNeed(v, 0);
-      const cap = conversionStage(v) && rule ? Math.min(rule.lastAcre, ACRE_CAP2) : v.acresOwned;
+      const cap = conversionStage(v) && rule ? Math.min(rule.lastAcre, core.hq?.acreCap?.(v.st, 0, v.catalog) ?? ACRE_CAP2) : v.acresOwned;
       let cash = v.money - (ctx.floorCents ?? 0) - cp._billNeed(v, 0), free = Math.max(0, v.freeAcres - cfg.bufferAcres), bought = 0, n = 0;
       for (;n < 100; n++) {
         const lack = Math.max(0, bd.acres - free);
@@ -12726,6 +13736,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
           m.set({ burn, burnFrom: from });
         const maxUse = Math.max(...FURN.map(([k]) => e.wsPlanksH(e.R[k])));
         const wsOwned = FURN.reduce((a, [k]) => a + e.furnRun[k], 0) + spare + e.ownPool(e.id.ws), stores = { [REGION2]: v.owned("Retail Store") };
+        const maxShelves = core.hq?.maxShelves?.(v.st, MAX_SHELVES, v.catalog) ?? MAX_SHELVES;
         al = ra({
           goods,
           supply: { Planks: supply },
@@ -12733,9 +13744,9 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
           reserve: { Planks: reserve },
           workshops: { owned: wsOwned, buildable: buildableWs(v, ctx, e, rule) },
           stores,
-          cfg: { stockBurnHours: cfg.stockBurnHours, moveGainPct: cfg.moveGainPct, maxShelves: MAX_SHELVES, curSlack: burn ? { Planks: maxUse } : {} }
+          cfg: { stockBurnHours: cfg.stockBurnHours, moveGainPct: cfg.moveGainPct, maxShelves, curSlack: burn ? { Planks: maxUse } : {} }
         });
-        const free = ra({ goods, supply: { Planks: (wsOwned + 1) * maxUse * 10 }, workshops: { owned: wsOwned, buildable: 0 }, stores, cfg: { maxShelves: MAX_SHELVES, moveGainPct: cfg.moveGainPct } });
+        const free = ra({ goods, supply: { Planks: (wsOwned + 1) * maxUse * 10 }, workshops: { owned: wsOwned, buildable: 0 }, stores, cfg: { maxShelves, moveGainPct: cfg.moveGainPct } });
         const best = goods.filter((g) => g.floorOk && g.unitsPerWorkshopHour > 0).sort((a, b) => b.unitCents * b.unitsPerWorkshopHour - a.unitCents * a.unitsPerWorkshopHour)[0];
         Object.assign(al, {
           byKey: Object.fromEntries(FURN.map(([k, n]) => [k, al.alloc[v.idI(n)] ?? 0])),
@@ -12745,7 +13756,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
           net,
           planksWant: goods.reduce((a, g) => a + (free.alloc[g.id] ?? 0) * g.unitsPerWorkshopHour * g.planksPerUnit, 0),
           bestWs: best ? { name: best.name, cents: best.unitCents * best.unitsPerWorkshopHour, planksH: best.unitsPerWorkshopHour * best.planksPerUnit } : null,
-          valueAt: (dPlanks) => ra({ goods: goods.map((g) => ({ ...g, current: 0 })), supply: { Planks: (al.budget.Planks ?? supply) + dPlanks }, workshops: { owned: wsOwned, buildable: 0 }, stores, cfg: { maxShelves: MAX_SHELVES, moveGainPct: 0 } }).lpDollarsPerHour
+          valueAt: (dPlanks) => ra({ goods: goods.map((g) => ({ ...g, current: 0 })), supply: { Planks: (al.budget.Planks ?? supply) + dPlanks }, workshops: { owned: wsOwned, buildable: 0 }, stores, cfg: { maxShelves, moveGainPct: 0 } }).lpDollarsPerHour
         });
       }
       ctx._boAlloc = { v, al };
@@ -13533,7 +14544,8 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       const free = Math.max(0, v.freeAcres + coming - cfg.bufferAcres), need = cGap * campA + sGap * sawA - free;
       if (!sGap || need <= 0)
         return al.burn && al.extra > 0 && tg.chain.sawmillsNoStock > e.saws ? { status: "no conversion while the Planks stock above the reserve feeds the Workshops (" + Math.round(v.has("Planks")) + " in stock, burned at +" + Math.round(al.extra) + "/h)" } : null;
-      if (v.acresOwned < Math.min(rule?.lastAcre ?? ACRE_CAP2, ACRE_CAP2))
+      const acreCap = core.hq?.acreCap?.(v.st, 0, v.catalog) ?? ACRE_CAP2;
+      if (v.acresOwned < Math.min(rule?.lastAcre ?? acreCap, acreCap))
         return null;
       if (!(ctx.deals ?? []).length)
         return { status: "no conversion: market rows not loaded (an output is only valued by its bid)" };
@@ -13722,17 +14734,18 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       const acres = stage === "B" ? Math.max(0, bd.acres - Math.max(0, v.freeAcres - cfg.bufferAcres)) : Math.max(0, cfg.bufferAcres + bd.acres - v.freeAcres);
       let landCents = 0;
       if (acres > 0) {
+        const acreCap = core.hq?.acreCap?.(v.st, 0, v.catalog) ?? ACRE_CAP2;
         if (stage === "B") {
           const last = cp._acrePriceCents(v.landBought + acres - 1), pb = (last / 100 + BLOCK_SHARE) / blockHourly(ctx, e);
           if (pb > cfg.landPaybackAB)
             return { closed: true, wait: why + ": acre #" + (v.acresOwned + acres) + " " + usd(last) + " + block " + usd(BLOCK_SHARE * 100) + " pays back in " + pb.toFixed(1) + " h > " + cfg.landPaybackAB + " h (Stage A-B rule closed)" };
-          if (v.acresOwned + acres > ACRE_CAP2)
-            return { closed: true, wait: why + ": no free acre and Heartland is at its cap (" + ACRE_CAP2 + " acres)" };
+          if (v.acresOwned + acres > acreCap)
+            return { closed: true, wait: why + ": no free acre and Heartland is at its cap (" + acreCap + " acres)" };
         } else {
           if (stage !== "C" && stage !== "D")
             return { wait: why + ": no free acre (stage " + stage + " builds on free land only, " + v.freeAcres + " free, buffer " + cfg.bufferAcres + ")" };
-          if (v.acresOwned + acres > Math.min(rule.lastAcre, ACRE_CAP2))
-            return { closed: true, wait: why + ": no free acre and the land rule closes at #" + Math.min(rule.lastAcre, ACRE_CAP2) };
+          if (v.acresOwned + acres > Math.min(rule.lastAcre, acreCap))
+            return { closed: true, wait: why + ": no free acre and the land rule closes at #" + Math.min(rule.lastAcre, acreCap) };
           const capC = acreCapCents(v), lastC = cp._acrePriceCents(v.landBought + acres - 1);
           if (lastC > capC)
             return { closed: true, wait: why + ": acre #" + (v.acresOwned + acres) + " " + usd(lastC) + " is dearer than a region acre (" + usd(capC) + ", cfg.heartlandLandCap)" };
@@ -14120,14 +15133,14 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       return { perTick, runsPerB: blds ? runs / blds : null, amt, ticks: rc.ticks };
     }
     const perBlockH = (o) => o.ticks ? (o.runsPerB ?? cfg().retailRunsPerWave) * o.amt * TICKS_H / o.ticks : 0;
-    const demandH = (g, share) => g.appetite / 240 * (share ?? 0) * TICKS_H;
-    function shelfHours(g, share) {
-      const drain = demandH(g, share) - g.outTick * TICKS_H;
+    const demandH = (g, share, mult = 1) => g.appetite / 240 * (share ?? 0) * mult * TICKS_H;
+    function shelfHours(g, share, mult = 1) {
+      const drain = demandH(g, share, mult) - g.outTick * TICKS_H;
       return drain > 0 ? g.stock / drain : Infinity;
     }
     const qRank = (a, b) => Number(b.q >= 0.01) - Number(a.q >= 0.01);
-    const pickOrder = (gs, qFirst = false) => [...gs].sort((a, b) => qFirst && qRank(a, b) || b.appetite * b.unit - a.appetite * a.unit).slice(0, MAX_SHELVES);
-    const rivalOk = (f, g, shelf) => shelf.includes(g.id) ? !(g.stock < 1 && shelfHours(g, f.share) < Infinity) : shelfHours(g, f.share) >= cfg().rivalStockHours;
+    const pickOrder = (gs, qFirst = false, maxShelves = MAX_SHELVES) => [...gs].sort((a, b) => qFirst && qRank(a, b) || b.appetite * b.unit - a.appetite * a.unit).slice(0, maxShelves);
+    const rivalOk = (f, g, shelf) => shelf.includes(g.id) ? !(g.stock < 1 && shelfHours(g, f.share, f.demandMult ?? 1) < Infinity) : shelfHours(g, f.share, f.demandMult ?? 1) >= cfg().rivalStockHours;
     function needOf(f, c) {
       f.need = f.chosen.filter((g) => g.made).map((g) => ({ g, need: Math.ceil(Math.min(f.demandH(g), g.outTick * TICKS_H) * c.stockHoursPerShelf) }));
     }
@@ -14161,7 +15174,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       if (changed)
         m.set({ absentSince: absent });
       f.keep = f.rival ? keep.filter((g) => rivalOk(f, g, shelf)) : keep;
-      f.chosen = pickOrder(f.keep, f.rival);
+      f.chosen = pickOrder(f.keep, f.rival, f.maxShelves ?? MAX_SHELVES);
       needOf(f, c);
     }
     function facts(v, ctx) {
@@ -14208,12 +15221,14 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
           ppu: (rc?.inputs ?? []).filter((x) => x.item === plId).reduce((a, x) => a + x.amount, 0) / (rc?.outputs?.[0]?.amount || 1)
         };
       });
+      f.maxShelves = core.hq?.maxShelves?.(v.st, MAX_SHELVES, v.catalog) ?? MAX_SHELVES;
+      f.demandMult = core.hq?.retailDemandMult?.(v.st, v.catalog) ?? 1;
       f.eligible = (g) => g.made || g.assigned || g.stock > 0;
-      f.demandH = (g) => demandH(g, f.share);
+      f.demandH = (g) => demandH(g, f.share, f.demandMult);
       f.rival = !!storeGroup && f.share < 1 && c.rivalStockHours > 0;
       const dShare = f.storeGroup ? f.share : shareOf(ctx.retailBoard, Math.max(f.rating ?? 0, c.retailRating ?? 0), v.st.ssi?.corp_id, reg);
-      f.demandPlanksH = dShare == null ? null : pickOrder(f.goods.filter((g) => g.ppu > 0)).reduce((a, g) => a + demandH(g, dShare) * g.ppu, 0);
-      f.chosen = pickOrder(f.goods.filter(f.eligible));
+      f.demandPlanksH = dShare == null ? null : pickOrder(f.goods.filter((g) => g.ppu > 0), false, f.maxShelves).reduce((a, g) => a + demandH(g, dShare, f.demandMult) * g.ppu, 0);
+      f.chosen = pickOrder(f.goods.filter(f.eligible), false, f.maxShelves);
       needOf(f, c);
       return f;
     }
@@ -14593,7 +15608,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       const planned = (g) => (al.alloc[g.id] ?? 0) > 0 || al.shelves.includes(g.id);
       const shelf = f.storeGroup?.assortment ?? [];
       const byUnit = (a, b) => f.rival && qRank(a, b) || b.unit - a.unit;
-      return [...new Set([...f.goods.filter(planned), ...f.keep ?? f.goods.filter(f.eligible)])].filter((g) => !f.rival || rivalOk(f, g, shelf)).sort((a, b) => f.rival && qRank(a, b) || planned(b) - planned(a) || byUnit(a, b)).slice(0, MAX_SHELVES).sort(byUnit);
+      return [...new Set([...f.goods.filter(planned), ...f.keep ?? f.goods.filter(f.eligible)])].filter((g) => !f.rival || rivalOk(f, g, shelf)).sort((a, b) => f.rival && qRank(a, b) || planned(b) - planned(a) || byUnit(a, b)).slice(0, f.maxShelves ?? MAX_SHELVES).sort(byUnit);
     }
     function storeGate(v, ctx, f, out) {
       const bd = v.bld(f.storeB);
@@ -14795,6 +15810,9 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
   function createExpandEval(cp, core, cfg, { getKeep }) {
     const P = core.planner;
     const PC = core.plans.current().core, MAX_SHELVES = PC.maxShelves;
+    const capOf = (st, lv) => core.hq?.acreCap?.(st, lv) ?? CAP[lv];
+    const demandMultOf = (st) => core.hq?.retailDemandMult?.(st) ?? 1;
+    const maxShelvesOf = (st) => core.hq?.maxShelves?.(st, MAX_SHELVES) ?? MAX_SHELVES;
     const NAMES = core.REGION_NAMES;
     const usd = cp._usd;
     function region(v, r) {
@@ -14837,15 +15855,15 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       const rows = ctx.retailBoard?.shelves?.[r] ?? ctx.retailBoard?.shelves?.[String(r)];
       if (!ctx.retail?.goods || !rows)
         return null;
-      const share = shareIn(ctx.retailBoard, v.st, r);
+      const share = shareIn(ctx.retailBoard, v.st, r), mult = demandMultOf(v.st);
       return ctx.retail.goods.flatMap((g) => {
         const rc = v.C.recipes[g.rid], row = rows[g.id];
         if (!rc || !row || rc.building !== ch.b.ws || !(g.ppu > 0) || !(rc.inputs ?? []).every((x) => x.item === ch.plId))
           return [];
-        return [{ id: g.id, name: g.name, rid: g.rid, unitCents: Math.floor((g.base ?? 0) * row.price / 1e4 * Q02), planksPerUnit: g.ppu, unitsPerWorkshopHour: out1(rc) * runsH2(rc, ch.rate(rc)), demandPerHour: row.appetite / 240 * share * TICKS_H2, floorOk: true, region: r }];
+        return [{ id: g.id, name: g.name, rid: g.rid, unitCents: Math.floor((g.base ?? 0) * row.price / 1e4 * Q02), planksPerUnit: g.ppu, unitsPerWorkshopHour: out1(rc) * runsH2(rc, ch.rate(rc)), demandPerHour: row.appetite / 240 * share * mult * TICKS_H2, floorOk: true, region: r }];
       });
     }
-    const allocFor = (goods, ws, saws, ch, r) => core.retailAlloc({ goods, supply: { Planks: saws * ch.planksPerSaw }, workshops: { owned: ws, buildable: 0 }, stores: { [r]: 1 }, cfg: { maxShelves: MAX_SHELVES, moveGainPct: 0 } });
+    const allocFor = (goods, ws, saws, ch, r, st = null) => core.retailAlloc({ goods, supply: { Planks: saws * ch.planksPerSaw }, workshops: { owned: ws, buildable: 0 }, stores: { [r]: 1 }, cfg: { maxShelves: maxShelvesOf(st), moveGainPct: 0 } });
     const priceN = (v, k, ch, n) => {
       let c = 0;
       for (let i = 0;i < n; i++)
@@ -14871,7 +15889,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       const goods = goodsFor(v, ctx, r, ch);
       if (!goods?.length)
         return { why: NAMES[r] + ": no board row for a Planks good" };
-      const rg = region(v, r), capA = CAP[level];
+      const rg = region(v, r), capA = capOf(v.st, level);
       const best = goods.filter((g) => g.demandPerHour > 0 && g.unitsPerWorkshopHour > 0).sort((a, b) => b.unitCents * b.unitsPerWorkshopHour - a.unitCents * a.unitsPerWorkshopHour)[0];
       if (!best)
         return { why: NAMES[r] + ": no demand for a Planks good" };
@@ -14891,7 +15909,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       const add = { ws: total.ws - have.ws, saws: total.saws - have.saws, camps: total.camps - have.camps, stores: total.stores - have.stores };
       if (!add.ws && !add.saws && !add.camps)
         return { why: NAMES[r] + ": level " + level + " adds nothing" };
-      const al = allocFor(goods, total.ws, total.saws, ch, r), al0 = have.ws ? allocFor(goods, have.ws, have.saws, ch, r) : null;
+      const al = allocFor(goods, total.ws, total.saws, ch, r, v.st), al0 = have.ws ? allocFor(goods, have.ws, have.saws, ch, r, v.st) : null;
       const dph = al.dollarsPerHour - (al0?.dollarsPerHour ?? 0);
       const onR = (rid) => rg.groups.filter((g) => g.building === ch.b.ws && g.recipe === rid).reduce((a, g) => a + g.count, 0);
       const ws = {};
@@ -14960,7 +15978,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         const lv = v.st.charters?.[r] ?? 0, lb = v.st.land_bought?.[r] ?? 0;
         if (lv >= 3)
           continue;
-        const add = CAP[lv + 1] - lb;
+        const add = capOf(v.st, lv + 1) - lb;
         if (add > 0)
           best = Math.min(best, (BASE[r] * MULT[lv + 1] + P.landCost(P.firstAcre(r), lb, add)) / add);
       }
@@ -14977,8 +15995,9 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     let holds = {}, keep = null;
     const E = createExpandEval(cp, core, cfg, { getKeep: () => keep });
     const { PC, NAMES, region, chain, goodsFor, allocFor, priceN, feeOf, billsOf, offerFor, shortOf, feedPick, regionAcreCents } = E;
-    function publish(run) {
-      holds = run ? { [run.r]: CAP[run.level] } : {};
+    const capOf = (st, lv) => core.hq?.acreCap?.(st, lv) ?? CAP[lv];
+    function publish(run, st = null) {
+      holds = run ? { [run.r]: run.landTo ?? capOf(st, run.level) } : {};
       keep = null;
       if (run && !run.err) {
         for (const [s, f] of [["ship", "shipped"], ["storeShip", "storeShipped"]]) {
@@ -15056,11 +16075,11 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       if (!made.length)
         return null;
       const on = (k, rid) => rg.groups.filter((g) => g.building === ch.b[k] && g.recipe === rid).reduce((a, g) => a + g.count, 0);
-      const ws = rg.owned(ch.b.ws), saws = on("saws", ch.saw.id), dph = allocFor(goods, ws, saws, ch, r).dollarsPerHour;
+      const ws = rg.owned(ch.b.ws), saws = on("saws", ch.saw.id), dph = allocFor(goods, ws, saws, ch, r, v.st).dollarsPerHour;
       if (rg.owned(ch.b.store))
         return { r, level: rg.level, has: true, dph };
       const lack = Math.max(0, ch.acres("store") - rg.acres.free), landTo = rg.landBought + lack;
-      if (landTo > CAP[rg.level])
+      if (landTo > capOf(v.st, rg.level))
         return { why: NAMES[r] + ": no " + ch.acres("store") + " free acres for a store under charter " + rg.level };
       const storeShip = {};
       for (const x of v.bld(ch.b.store).build_items ?? [])
@@ -15098,8 +16117,9 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       } catch (e) {
         console.error("[corePlan] expand alloc", e);
       }
-      if (v.acresOwned < CAP[0] && !al)
-        return { why: "Heartland has " + v.acresOwned + " of " + CAP[0] + " acres: buildout grows it first" };
+      const cap0 = capOf(v.st, 0);
+      if (v.acresOwned < cap0 && !al)
+        return { why: "Heartland has " + v.acresOwned + " of " + cap0 + " acres: buildout grows it first" };
       if (!al)
         return { why: "no retail allocator plan (needs the Heartland store and the board)" };
       const wsAcres = v.bld(v.idB(WS)).acres ?? 2, noLand = v.freeAcres - (cfg.bufferAcres ?? 0) < wsAcres;
@@ -15123,10 +16143,11 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       const o = ok[0];
       if (!o)
         return { why: opts.map((x) => x.why ?? x.line).join("; ") || "no region left to open or upgrade" };
-      if (v.acresOwned < CAP[0]) {
-        const h = v.acresOwned + o.acres <= CAP[0] ? P.landCost(P.firstAcre(0), v.landBought, o.acres) : Infinity;
+      if (v.acresOwned < capOf(v.st, 0)) {
+        const cap0 = capOf(v.st, 0);
+        const h = v.acresOwned + o.acres <= cap0 ? P.landCost(P.firstAcre(0), v.landBought, o.acres) : Infinity;
         if (h <= o.charter + o.land + o.fee)
-          return { why: "Heartland has " + v.acresOwned + " of " + CAP[0] + " acres: its next " + o.acres + " cost " + usd(h) + ", less than " + o.line.split(":")[0] + "'s " + usd(o.charter + o.land + o.fee) + " (charter, land, courier): buildout grows it first", offer: o };
+          return { why: "Heartland has " + v.acresOwned + " of " + cap0 + " acres: its next " + o.acres + " cost " + usd(h) + ", less than " + o.line.split(":")[0] + "'s " + usd(o.charter + o.land + o.fee) + " (charter, land, courier): buildout grows it first", offer: o };
       }
       return gate(v, ctx, o, maxPaybackH);
     }
@@ -15213,7 +16234,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         const c = BASE[r] * MULT[run.level];
         return cash(c, "charter") ?? act(ctx, run, "charter:" + run.level, "charter level " + run.level + " (" + usd(c) + ")", { type: "BuyCharter", region: r }, (x) => (x.st.charters?.[r] ?? 0) >= run.level, { hold: true });
       }
-      const capA = run.landTo ?? CAP[run.level];
+      const capA = run.landTo ?? capOf(v.st, run.level);
       if (rg.landBought < capA) {
         const n = capA - rg.landBought, c = P.landCost(P.firstAcre(r), rg.landBought, n);
         return cash(c, n + " acres") ?? act(ctx, run, "land:" + capA, "buy " + n + " acres (" + usd(c) + ")", { type: "BuyLand", amount: n, region: r }, (x) => (x.st.land_bought?.[r] ?? 0) >= capA, { hold: true });
@@ -15383,7 +16404,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         return { wait: "dry run: would start " + t.offer.line, readout };
       const run = startRun(t.offer, now);
       m.set({ run, go: null, goMiss: null });
-      publish(run);
+      publish(run, v.st);
       const s = runStep(v, ctx, run);
       return { ...s.abort ? { wait: s.abort } : s, readout: { ...readout, run: run.line } };
     }
@@ -15391,7 +16412,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       name: "expand",
       order: 47,
       defaults: core.plans.copy(PC.directors.expand.defaults),
-      context: (v, ctx) => publish(mem(ctx)?.get?.()?.run ?? null),
+      context: (v, ctx) => publish(mem(ctx)?.get?.()?.run ?? null, v.st),
       decide,
       duties: () => [{ duty: "second region: charter, land, shipment, chain, store (plan C1, C2)", owner: "Core plan", done: true }]
     });
@@ -15488,6 +16509,11 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         const seen = new Set(rows.map(([n]) => n));
         const extra = T.lategamePreset.filter(([n]) => !seen.has(n) && v.idI(n) != null);
         rows = allQ10 ? [...extra, ...rows] : [...rows, ...extra];
+        const refB = v.idB("Refinery");
+        const hasRefProc = refB != null && Object.values(v.st.recipes ?? {}).some((r) => r.building === refB);
+        if (refB != null && v.unlocked("Refinery") && !core.achievements?.isUnlocked?.(v.st, 13) && !hasRefProc && v.idI("Fuel") != null) {
+          rows = [["Fuel", 0], ...rows.filter(([n]) => n !== "Fuel")];
+        }
       }
       const list = rows.map(([n, focus]) => ({ product: v.idI(n), focus, tier: top.length && focus === 2 && rich ? 2 : 1 }));
       return list.some((e) => e.product == null) ? null : Object.assign(list, { label: top.length ? "allocator list" : out?.finished === true && T.lategamePreset ? "Lategame list" : "Tier I list" });
@@ -15575,7 +16601,8 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       if (owned < 1 || owned >= Math.min(wantTarget, T.maxLabs))
         return { note: owned + " Manufacturing Lab" + (owned === 1 ? "" : "s") + " (target " + wantTarget + ")" };
       const usd = cp._usd, bd = v.bld(lab), floor = ctx.floorCents ?? 0;
-      const free = v.freeAcres - cfg.bufferAcres, acres = Math.max(0, bd.acres - Math.max(0, free)), cap = stage === "END" ? ACRE_CAP : Math.min(rule?.lastAcre ?? 0, ACRE_CAP);
+      const acreCap = core.hq?.acreCap?.(v.st, 0, v.catalog) ?? ACRE_CAP;
+      const free = v.freeAcres - cfg.bufferAcres, acres = Math.max(0, bd.acres - Math.max(0, free)), cap = stage === "END" ? acreCap : Math.min(rule?.lastAcre ?? 0, acreCap);
       if (acres && !["C", "D", "END"].includes(stage))
         return { note: "second Lab: no free acre above the " + cfg.bufferAcres + "-acre buffer (stage " + (stage ?? "-") + " buys no land for it)" };
       if (acres && v.acresOwned + acres > cap)
@@ -15651,6 +16678,33 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
             steps: [{ msg: { type: "SetRecipe", group: g.id, recipe: c.id }, until: (x) => x.st.groups?.[g.id]?.recipe === c.id }]
           }
         };
+      }
+      const refB = v.idB("Refinery");
+      if (refB != null && !core.achievements?.isUnlocked?.(v.st, 13) && !allGroups.some((x) => x.building === refB && x.process != null)) {
+        for (const g of allGroups.filter((x) => x.building === refB && x.count > 0 && !x.paused && x.recipe != null)) {
+          const curId = g.process ?? g.recipe, cur = recOf(curId);
+          if (!cur)
+            continue;
+          const c = Object.values(v.st.recipes ?? {}).find((r) => r.id !== curId && r.building === refB && r.outputs?.[0]?.item === cur.outputs?.[0]?.item);
+          if (!c)
+            continue;
+          const floor = v.st.layouts?.[curId], has = v.st.layouts?.[c.id];
+          if (floor?.cells && !has) {
+            const fa = cp._floorAction(ctx, LAB, "adopt:" + c.id, c, floor.cells, "adopt " + c.name + ": the server did not apply the floor copy", { id: "lab:adopt:floor:" + c.id, text: "adopt Lab result: copy the floor of " + cur.name + " to " + c.name });
+            if (fa.action)
+              return { note: "adopt " + c.name + " for Master Refiner: copy floor first", action: fa.action };
+            notes.push(fa.wait);
+            continue;
+          }
+          return {
+            note: "adopt " + c.name + " on " + groupLabel(v, g) + " (Master Refiner)",
+            action: {
+              id: "lab:adopt:" + g.id + ":" + c.id,
+              text: "adopt Lab result " + c.name + " on " + groupLabel(v, g) + " (Master Refiner)",
+              steps: [{ msg: { type: "SetRecipe", group: g.id, recipe: c.id }, until: (x) => x.st.groups?.[g.id]?.recipe === c.id }]
+            }
+          };
+        }
       }
       return { note: notes.join("; ") || "no Lab result beats a furniture recipe" };
     }
@@ -16021,7 +17075,8 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     const unit = (d) => d.price / Math.max(1, d.amount);
     const stockOf = (v, i) => v.st.stock?.[REGION]?.[i] ?? v.st.items?.[i] ?? 0;
     const itemName = (v, i) => v.C.items[i]?.name ?? "item " + i;
-    const neverIds = (v, out) => new Set((out?.finished || out?.stage === "END" || v.unlocked("Refinery") ? [...NEVER, ...LATEGAME_NEVER] : NEVER).map((n) => v.idI(n)).filter((i) => i != null));
+    const RARE_NEVER = ["Manifest Seal", "Trade Secret", "Lockwire"];
+    const neverIds = (v, out) => new Set([...out?.finished || out?.stage === "END" || v.unlocked("Refinery") ? [...NEVER, ...LATEGAME_NEVER] : NEVER, ...RARE_NEVER].map((n) => v.idI(n)).filter((i) => i != null));
     function activeFills(v, ctx) {
       const t = tickOf(v, ctx), board = deals(ctx);
       return Object.entries(v.st.standing_fills ?? {}).map(([id, f]) => ({ deal: +id, ...f, bid: board.find((d) => d.id === +id) ?? null })).filter((f) => (f.region ?? REGION) === REGION && f.bid && (f.expires_at ?? f.bid.expires_at ?? 0) > t).map((f) => ({ ...f, left: (f.expires_at ?? f.bid.expires_at) - t }));
@@ -16060,10 +17115,11 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       }
       return k;
     };
-    function keepLine(v, rule, item, use = consumption(v)) {
+    function keepLine(v, rule, item, use = consumption(v), out = null) {
       const kit = kitOf(v, nextBuilds(v, rule, cfg.sellKitBuilds))[item] ?? 0;
       const target = TARGETS.find(([n]) => v.idI(n) === item)?.[1] ?? 0;
-      return Math.ceil(Math.max(2 * kit, cfg.sellKeepHours * (use[item] ?? 0), target));
+      const lgKeep = (out?.finished === true || out?.stage === "END" || v.unlocked("Refinery")) && !core.achievements?.isUnlocked?.(v.st, 20) && (v.catalog?.goods?.all ?? []).includes(item) ? 1 : 0;
+      return Math.ceil(Math.max(2 * kit, cfg.sellKeepHours * (use[item] ?? 0), target, lgKeep));
     }
     const storeItems = (v) => [...new Set(v.groups.filter((g) => g.building === v.idB("Retail Store")).flatMap((g) => g.assortment ?? []))];
     const shelfHours = (f, i) => {
@@ -16101,7 +17157,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       const expired = (f) => f.left != null && f.left <= 0;
       const ours = fills.filter((f) => f.mine), oursDone = (f) => !f.bid || expired(f) || f.left <= rearm;
       for (const f of ours.filter((x) => x.mine.mode === "surplus" && !oursDone(x))) {
-        const it = f.mine.item, spare = stockOf(v, it) - keepLine(v, out.rule, it, use);
+        const it = f.mine.item, spare = stockOf(v, it) - keepLine(v, out.rule, it, use, out);
         if (spare > 0 && !use[it] && !never.has(it))
           continue;
         const why = never.has(it) || use[it] ? "engine input now" : "at the keep line";
@@ -16181,7 +17237,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
           return "sheet";
         const g = rf?.share != null && storeItems(v).includes(i) ? rf.goods?.find((x) => x.id === i) : null;
         if (g) {
-          const dem = cp._retail.demandH(g, rf.share);
+          const dem = cp._retail.demandH(g, rf.share, rf.demandMult ?? 1);
           if (g.outTick * TPH >= dem && g.stock >= cfg.sellSaturatedHours * dem)
             return "saturated shelf";
         }
@@ -16198,7 +17254,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       }
       const out2 = [];
       for (const d of Object.values(best)) {
-        const keep = keepLine(v, out?.rule, d.item, use), load = Math.floor(COURIER_CU / Math.max(1, v.C.items[d.item]?.cargo_weight || 1));
+        const keep = keepLine(v, out?.rule, d.item, use, out), load = Math.floor(COURIER_CU / Math.max(1, v.C.items[d.item]?.cargo_weight || 1));
         const spare = stockOf(v, d.item) - keep;
         if (spare < load)
           continue;
@@ -16228,7 +17284,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
               }
             };
           }
-          const keep = keepLine(v, out?.rule, j.item, use), had = j.keep ?? 0;
+          const keep = keepLine(v, out?.rule, j.item, use, out), had = j.keep ?? 0;
           if (keep > Math.ceil(had * 1.02)) {
             return {
               action: {
@@ -16713,6 +17769,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     if (!TARGETS)
       throw new Error("cp-cadence did not load");
     const REGION = 0, ACRE_CAP = 360;
+    const acreCapOf = (v) => core.hq?.acreCap?.(v?.st, 0, v?.catalog) ?? ACRE_CAP;
     const ET = core.plans.current().core.directors.endgame.tables;
     const { minesPerSmelter: MINES_PER_SMELTER, smelters: SMELTERS } = ET;
     const CHAIN = ET.chain;
@@ -16728,8 +17785,9 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     function buyStep(v, ctx, bn, r, label) {
       const b = v.idB(bn), bd = v.bld(b);
       const acres = Math.max(0, cfg.bufferAcres + bd.acres - v.freeAcres);
-      if (v.acresOwned + acres > ACRE_CAP)
-        return { wait: label + ": no free acre and Heartland is at its cap (" + ACRE_CAP + " acres)" };
+      const cap = acreCapOf(v);
+      if (v.acresOwned + acres > cap)
+        return { wait: label + ": no free acre and Heartland is at its cap (" + cap + " acres)" };
       let land = 0;
       for (let i = 0;i < acres; i++)
         land += cp._acrePriceCents(v.landBought + i);
@@ -16862,11 +17920,11 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         }
       };
     }
-    function solveChain(v, targetRate = 1) {
+    function solveChain(v, targetRate = 1, recipeName = ET.scale?.recipe) {
       const sc = ET.scale;
-      if (!sc)
+      if (!recipeName)
         return [];
-      const rootId = v.idR(sc.recipe);
+      const rootId = v.idR(recipeName);
       const rootR = rootId != null ? v.C.recipes[rootId] : null;
       if (!rootR)
         return [];
@@ -16905,7 +17963,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         const rn = r.name;
         const qtyPerHr = demand[itemId] ?? 0;
         const outAmt = r.outputs.find((o) => o.item === itemId)?.amount || 1;
-        const floorSpec = sc.floors?.[rn] ?? sc.floors?.[bn] ?? null;
+        const floorSpec = sc?.floors?.[rn] ?? sc?.floors?.[bn] ?? null;
         const rate = v.st.layouts?.[r.id]?.fx?.rate ?? floorSpec?.rate ?? 1;
         const perBldH = 7200 / r.ticks * outAmt * rate;
         const want = Math.max(1, Math.ceil(qtyPerHr / perBldH - 0.000000001));
@@ -16941,13 +17999,14 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       return fixed;
     }
     function maxTier(v) {
+      const cap = acreCapOf(v);
       let best = 1;
       for (let t = 1;t <= 50; t++) {
         const nodes = solveChain(v, t);
         if (!nodes.length)
           break;
         const needAcres = nodes.reduce((a, n) => a + n.acres, 0) + fixedNonChainAcres(v, nodes);
-        if (needAcres <= ACRE_CAP - cfg.bufferAcres)
+        if (needAcres <= cap - cfg.bufferAcres)
           best = t;
         else
           break;
@@ -17000,7 +18059,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
           }
         };
       }
-      return { wait: "Heartland at cap (" + ACRE_CAP + " acres): need " + needAcres + " acre(s) and no reclaimable buildings left" };
+      return { wait: "Heartland at cap (" + acreCapOf(v) + " acres): need " + needAcres + " acre(s) and no reclaimable buildings left" };
     }
     function ensureNodeStep(v, ctx, node, reclaimRecipes, nodes) {
       const bare = v.groups.find((g) => g.building === node.b && g.count > 0 && g.recipe == null && g.name === node.rn);
@@ -17037,7 +18096,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         };
       }
       const acresShort = Math.max(0, cfg.bufferAcres + v.bld(node.b).acres - v.freeAcres);
-      if (v.acresOwned + acresShort > ACRE_CAP)
+      if (v.acresOwned + acresShort > acreCapOf(v))
         return reclaimStep(v, acresShort, nodes, reclaimRecipes);
       return buyStep(v, ctx, node.bn, node.r, label);
     }
@@ -17079,7 +18138,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         if (have < s.min)
           fixedAcres += (s.min - have) * (v.bld(sb).acres ?? 1);
       }
-      const usableAcres = Math.max(0, ACRE_CAP - cfg.bufferAcres - fixedAcres);
+      const usableAcres = Math.max(0, acreCapOf(v) - cfg.bufferAcres - fixedAcres);
       const plantAcres = v.bld(plantB).acres ?? 3, fuelAcres = v.bld(fuelB).acres ?? 2;
       let maxPlants = 0, maxMines = 0;
       for (let p = 1;p <= 200; p++) {
@@ -17325,7 +18384,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
           };
         }
         const acresShort = Math.max(0, cfg.bufferAcres + v.bld(node.b).acres - v.freeAcres);
-        if (v.acresOwned + acresShort > ACRE_CAP)
+        if (v.acresOwned + acresShort > acreCapOf(v))
           return { ...reclaimStep(v, acresShort, nodes), readout };
         return { ...buyStep(v, ctx, node.bn, node.r, label), readout };
       }
@@ -17448,16 +18507,279 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       const rPlant = buildStep(v, ctx, "Power Plant", "Burn Coal", havePlants + 1, { key: "powerX2", label: "Power x2 floor" });
       return rPlant?.action ? rPlant : null;
     }
+    function achDone(v, id) {
+      if (core.achievements?.isUnlocked?.(v.st, id))
+        return true;
+      if (v.st.achievements != null)
+        return false;
+      if (id === 9)
+        return (Number(v.st.courier_levels?.capacity) || 0) >= 8;
+      if (id === 12)
+        return v.unlocked("Refinery");
+      if (id === 16)
+        return v.money >= 100000000000;
+      if (id === 26) {
+        const nodes = solveChain(v, 1, "Assemble Car");
+        return nodes.length > 0 && nodes.every((n) => n.have >= n.want);
+      }
+      return false;
+    }
+    function masterRefinerStep(v) {
+      if (!v.unlocked("Refinery") || achDone(v, 13))
+        return null;
+      const req = [
+        { b: "Oil Rig", r: "Pump Crude Oil", min: 2, floor: { key: "mineX3", label: "x3 merge floor", rate: 3 } },
+        { b: "Refinery", r: "Refine Fuel", min: 1 },
+        { b: "Refinery", r: "Crack Plastic", min: 1 },
+        { b: "Refinery", r: "Refine Rubber", min: 1 }
+      ];
+      for (const p of req) {
+        const b = v.idB(p.b), rId = v.idR(p.r);
+        const paused = b != null && rId != null ? v.groups.find((g) => g.building === b && g.recipe === rId && g.count > 0 && g.paused) : null;
+        if (paused) {
+          return {
+            action: {
+              id: "eg:ach13:resume:" + paused.id,
+              text: "endgame (#13 Master Refiner): resume " + p.b + " (" + p.r + ")",
+              steps: [{ msg: { type: "SetPaused", group: paused.id, paused: false }, until: (x) => !x.groups.find((y) => y.id === paused.id)?.paused }]
+            }
+          };
+        }
+      }
+      return null;
+    }
+    function qualityControlStep(v, ctx) {
+      const m = ctx.mem?.("endgame");
+      const pausedStoreId = m?.get?.().qcPausedStore;
+      const resumeStore = (why) => {
+        if (pausedStoreId == null)
+          return null;
+        const sg = v.groups.find((g) => g.id === pausedStoreId);
+        if (!sg || !sg.paused) {
+          m?.set({ qcPausedStore: null });
+          return null;
+        }
+        return {
+          action: {
+            id: "eg:qc:resume:" + sg.id,
+            text: "endgame (#27 Quality Control): resume Retail Store (" + why + ")",
+            steps: [{ msg: { type: "SetPaused", group: sg.id, paused: false }, until: (x) => {
+              const ok = !x.groups.find((y) => y.id === sg.id)?.paused;
+              if (ok)
+                m?.set({ qcPausedStore: null });
+              return ok;
+            } }]
+          }
+        };
+      };
+      if (cfg.qualityControlOn === false || achDone(v, 27))
+        return resumeStore("done");
+      const q10 = v.groups.find((g) => g.count > 0 && !g.paused && (v.st.recipes?.[g.process ?? g.recipe]?.quality ?? 0) >= 10);
+      if (!q10)
+        return resumeStore("no q10 group");
+      const rc = v.st.recipes?.[q10.process ?? q10.recipe] ?? v.C.recipes[q10.recipe];
+      const itemId = rc?.outputs?.[0]?.item;
+      if (itemId == null)
+        return resumeStore("no item");
+      if (stockOf(v, itemId) >= 1000)
+        return resumeStore("1,000 q10 held");
+      const storeB = v.idB("Retail Store");
+      const store = storeB != null ? v.groups.find((g) => g.building === storeB && g.count > 0 && !g.paused && (g.assortment ?? []).includes(itemId)) : null;
+      if (store) {
+        return {
+          action: {
+            id: "eg:qc:pause:" + store.id,
+            text: "endgame (#27 Quality Control): pause Retail Store until 1,000 " + itemName(v, itemId) + " (q10) held",
+            steps: [{ msg: { type: "SetPaused", group: store.id, paused: true }, until: (x) => {
+              const ok = !!x.groups.find((y) => y.id === store.id)?.paused;
+              if (ok)
+                m?.set({ qcPausedStore: store.id });
+              return ok;
+            } }]
+          }
+        };
+      }
+      return null;
+    }
+    function courierAchStep(v) {
+      if (achDone(v, 9) || v.owned("Dispatch Office") < 1)
+        return null;
+      const lv = Number(v.st.courier_levels?.capacity) || 0;
+      if (lv >= 8)
+        return null;
+      const cost = core.courierUpgradeFuelCost?.(lv) ?? 150;
+      if (v.has("Fuel") < cost + 50)
+        return null;
+      return {
+        action: {
+          id: "eg:ach9:courier:" + lv,
+          text: "endgame (#9 Heavy Courier): upgrade courier capacity to lv " + (lv + 1) + " (" + cost + " Fuel)",
+          steps: [{ msg: { type: "UpgradeCourier", track: "capacity" }, until: (x) => (Number(x.st.courier_levels?.capacity) || 0) > lv }]
+        }
+      };
+    }
+    function allPointsStep(v, ctx) {
+      if (achDone(v, 24))
+        return null;
+      if (![1, 2, 3].every((r) => (v.st.charters?.[r] ?? 0) > 0))
+        return null;
+      const tick = ctx.tick ?? 0;
+      if ((v.st.courier_ready_at ?? 0) > tick)
+        return null;
+      const active = new Set((v.st.shipments ?? []).filter((s) => !s.returning && s.amount > 0).map((s) => s.region));
+      const miss = [1, 2, 3].filter((r) => !active.has(r));
+      if (!miss.length || active.size >= 3)
+        return null;
+      const wood = v.idI("Wood");
+      if (wood == null || stockOf(v, wood) < 10)
+        return null;
+      const to = miss[0];
+      return {
+        action: {
+          id: "eg:ach24:ship:" + to,
+          text: "endgame (#24 All Points): send 1 Wood to region " + to,
+          steps: [{ msg: { type: "TransferStock", from: 0, to, item: wood, amount: 1, courier: true }, until: (x) => (x.st.shipments ?? []).some((s) => s.region === to && !s.returning && s.amount > 0) }]
+        }
+      };
+    }
+    function powerAchStep(v, ctx) {
+      if (cfg.powerAchOn === false)
+        return null;
+      const au = ctx.mods?.autoUtil;
+      const tick = ctx.tick ?? 0;
+      const dropGrid = (holdTicks, label) => {
+        if ((v.st.subscriptions?.[0]?.power ?? 0) <= 0)
+          return null;
+        const hasBuyer = (ctx.contracts ?? []).some((c) => c.utility === "power" && c.region === 0 && c.state === "Active" && c.buyer === v.st.ssi?.corp_id);
+        if (hasBuyer)
+          return null;
+        au?.holdPower?.(0, tick + holdTicks);
+        return {
+          action: {
+            id: "eg:ach:grid0:" + label,
+            text: "endgame (" + label + "): set Heartland grid power to 0 MW",
+            steps: [{ msg: { type: "SetSubscription", region: 0, utility: "power", level: 0 }, until: (x) => (x.st.subscriptions?.[0]?.power ?? 0) === 0 }]
+          }
+        };
+      };
+      if (!achDone(v, 22) && v.unlocked("Power Plant")) {
+        const powered = v.groups.filter((g) => g.count > 0 && !g.paused && (v.bld(g.building).draws?.power ?? 0) > 0).length;
+        const pm = core.powerMeasure("power", 0, v.st, v.catalog, tick, ctx.contracts ?? []);
+        if (powered >= 10 && pm.gen >= pm.load && pm.load > 0) {
+          const d = dropGrid(1200, "#22 Off the Grid");
+          if (d)
+            return d;
+        }
+      }
+      if (!achDone(v, 23) && v.unlocked("Solar Farm") && v.unlocked("Battery Bank")) {
+        const rSolar = buildStep(v, ctx, "Solar Farm", "Harvest Sun", 1);
+        if (rSolar?.action)
+          return rSolar;
+        const bb = v.idB("Battery Bank");
+        if (bb != null && v.owned("Battery Bank") < 2) {
+          const bd = v.bld(bb), acres = Math.max(0, cfg.bufferAcres + bd.acres - v.freeAcres);
+          const lack = (bd.build_items ?? []).filter((i) => stockOf(v, i.item) < i.amount);
+          if (!lack.length && v.acresOwned + acres <= acreCapOf(v)) {
+            const price = core.planner.price(bd.cost, v.ownedAll("Battery Bank"), 0);
+            let land = 0;
+            for (let i = 0;i < acres; i++)
+              land += cp._acrePriceCents(v.landBought + i);
+            if (v.money >= (ctx.floorCents ?? 0) + land + price) {
+              const p0 = v.pool[bb] ?? 0, l0 = v.landBought, steps = [];
+              if (acres)
+                steps.push({ msg: { type: "BuyLand", amount: acres, region: REGION }, until: (x) => x.landBought >= l0 + acres });
+              steps.push({ msg: { type: "BuyBuilding", building: bb, amount: 1, region: REGION }, until: (x) => (x.pool[bb] ?? 0) >= p0 + 1 });
+              return { action: { id: "eg:buy:Battery Bank:" + v.owned("Battery Bank"), text: "endgame (#23 Night Shift): buy Battery Bank", steps, hold: true } };
+            }
+          }
+        }
+        const pm = core.powerMeasure("power", 0, v.st, v.catalog, tick, ctx.contracts ?? []);
+        const stored = v.st.stored?.[0]?.power ?? 0;
+        if (v.owned("Solar Farm") >= 1 && v.owned("Battery Bank") >= 2 && pm.load > 0 && stored >= pm.load * 7200) {
+          const d = dropGrid(8000, "#23 Night Shift");
+          if (d)
+            return d;
+        }
+      }
+      if (achDone(v, 22) && achDone(v, 23))
+        au?.clearHold?.(0);
+      return null;
+    }
+    function collectorStep(v, ctx) {
+      if (cfg.collectorOn === false || !v.catalog?.goods || achDone(v, 20))
+        return null;
+      const ach = core.achievements;
+      const missing = ["raw", "consumer", "all"].flatMap((s) => ach.missingGoods(v.st, v.catalog, s));
+      const seen = new Set;
+      const makerOf = {};
+      for (const r of Object.values(v.C.recipes)) {
+        const out = r.outputs?.[0]?.item;
+        if (out != null && makerOf[out] == null)
+          makerOf[out] = r;
+      }
+      for (const id of missing) {
+        if (seen.has(id))
+          continue;
+        seen.add(id);
+        const r = makerOf[id];
+        if (!r)
+          continue;
+        const nodes = solveChain(v, 1, r.name);
+        for (const n of nodes) {
+          if (!v.unlocked(n.bn)) {
+            const t = v.N.techs.find((x) => x.building === n.b);
+            const preOk = !t?.requires || !!v.st.unlocked_buildings?.includes(t.requires);
+            const tr = techStep(v, n.bn, n.b, t, t?.cost ?? 0, preOk);
+            return tr.action ? tr : null;
+          }
+          const needStock = n.itemId === id ? 1 : 0;
+          if (n.have >= 1 && (needStock === 0 || ach.totalStock(v.st, n.itemId) >= 1))
+            continue;
+          const paused = v.groups.find((g) => g.building === n.b && g.recipe === n.r.id && g.count > 0 && g.paused);
+          if (paused) {
+            return {
+              action: {
+                id: "eg:col:resume:" + paused.id,
+                text: "endgame (Collector " + itemName(v, id) + "): resume " + n.bn + " (" + n.rn + ")",
+                steps: [{ msg: { type: "SetPaused", group: paused.id, paused: false }, until: (x) => !x.groups.find((y) => y.id === paused.id)?.paused }]
+              }
+            };
+          }
+          const bare = v.groups.find((g) => g.building === n.b && g.count > 0 && g.recipe == null && g.name === n.rn);
+          if (bare)
+            return { action: setRecipe(v, bare, n.r) };
+          if (n.have >= 1)
+            continue;
+          if ((v.pool[n.b] ?? 0) > 0)
+            return ensureNodeStep(v, ctx, { ...n, want: 1 }, ET.scale?.reclaimRecipes, nodes);
+          const acresShort = Math.max(0, cfg.bufferAcres + v.bld(n.b).acres - v.freeAcres);
+          if (v.acresOwned + acresShort > acreCapOf(v))
+            return reclaimStep(v, acresShort, nodes);
+          return buyStep(v, ctx, n.bn, n.r, "Collector: " + n.bn + " (" + n.rn + ")");
+        }
+      }
+      return null;
+    }
     function lategameDecide(v, ctx, out, checklist) {
-      const goal = cfg.lategameGoal ?? "supplyChain";
+      const goal = cfg.lategameGoal ?? "achievements";
       const drInfo = draftingInfo(v);
       const hasFuel = v.running("Refinery", "Refine Fuel") > 0 && v.has("Fuel") >= 150;
       const courierMod = ctx.mods?.autoCourier;
+      const achSum = out.achievements ?? core.achievements?.summary?.(v.st, v.catalog) ?? null;
+      const hints = [];
+      if (!achDone(v, 14) || !achDone(v, 15))
+        hints.push("Module Watch: filter quirks >= 5 / mythic for #14/#15");
+      if (!achDone(v, 25) && v.owned("Dispatch Office") >= 1)
+        hints.push("Dispatch Office: buy 24 h offline auto-ship before going offline (#25)");
+      if (!achDone(v, 8) && v.unlocked("Depot"))
+        hints.push("Depot: max fleet speed for #8 Full Throttle");
       const lategame = {
         stage: out.lategameStage ?? (v.unlocked("Refinery") ? "F" : "E"),
         goal,
         drafting: !drInfo.enabled ? "off" : drInfo.tier ? drInfo.tier.recipe : drInfo.md < drInfo.minMd ? "MD below reserve" : "frames at reserve",
-        courier: hasFuel ? courierMod?.conf?.on ? "autoCourier on" : "Fuel ready: enable autoCourier" : "waiting for Fuel"
+        courier: hasFuel ? courierMod?.conf?.on ? "autoCourier on" : "Fuel ready: enable autoCourier" : "waiting for Fuel",
+        ...achSum ? { achievements: achSum.unlocked + "/" + achSum.total } : {},
+        ...hints.length ? { hints } : {}
       };
       const withLg = (res) => ({ ...res, readout: { ...res.readout ?? {}, checklist, lategame } });
       if (!v.unlocked("Refinery")) {
@@ -17490,8 +18812,51 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       const resumeGate = gateStep(v, ctx, "off");
       if (resumeGate)
         return withLg(resumeGate);
-      const allTechNames = goal === "allTech" ? [...v.N.techs].sort((a, b) => (a.cost ?? 0) - (b.cost ?? 0)).map((t) => v.C.buildings[t.building]?.name).filter(Boolean) : ET.infraUnlocks ?? [];
-      const needCd = allTechNames.some((n) => !v.unlocked(n));
+      const allTechNames = goal === "allTech" || goal === "achievements" && !achDone(v, 20) ? [...ET.infraUnlocks ?? [], ...[...v.N.techs].sort((a, b) => (a.cost ?? 0) - (b.cost ?? 0)).map((t) => v.C.buildings[t.building]?.name).filter(Boolean)] : ET.infraUnlocks ?? [];
+      const uniqTechs = [...new Set(allTechNames)];
+      const needCd = uniqTechs.some((n) => !v.unlocked(n));
+      if (goal === "achievements") {
+        const rQc = qualityControlStep(v, ctx);
+        if (rQc)
+          return withLg(rQc);
+        if (!v.unlocked("Chemical Plant")) {
+          const rChem = nextInfraTechStep(v, ["Chemical Plant"], true);
+          if (rChem?.action)
+            return withLg(rChem);
+          const rDraft = draftingStep(v, ctx, needCd);
+          if (rDraft)
+            return withLg(rDraft);
+          return withLg(rChem ?? { wait: "Chemical Plant: waiting" });
+        }
+        const rInfra = nextInfraTechStep(v, uniqTechs, false);
+        if (rInfra)
+          return withLg(rInfra);
+        const rDraft = draftingStep(v, ctx, needCd);
+        if (rDraft)
+          return withLg(rDraft);
+        const rMr = masterRefinerStep(v);
+        if (rMr)
+          return withLg(rMr);
+        const rCour = courierAchStep(v);
+        if (rCour)
+          return withLg(rCour);
+        const rPts = allPointsStep(v, ctx);
+        if (rPts)
+          return withLg(rPts);
+        if (!achDone(v, 26)) {
+          return withLg(scaleDecide(v, ctx, out, checklist));
+        }
+        const rPowAch = powerAchStep(v, ctx);
+        if (rPowAch)
+          return withLg(rPowAch);
+        const rCol = collectorStep(v, ctx);
+        if (rCol)
+          return withLg(rCol);
+        if (!achDone(v, 16)) {
+          return withLg({ wait: "Lategame (achievements): banking cash to $1B for #16 Ten Figures" });
+        }
+        return withLg({ wait: "Lategame (achievements): all automated achievements complete" });
+      }
       if (goal === "supplyChain") {
         if (!v.unlocked("Chemical Plant")) {
           const rChem = nextInfraTechStep(v, ["Chemical Plant"], true);
@@ -17510,7 +18875,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
           return withLg(rDraft);
         return withLg(scaleDecide(v, ctx, out, checklist));
       }
-      const rTech = nextInfraTechStep(v, allTechNames, false);
+      const rTech = nextInfraTechStep(v, uniqTechs, false);
       if (rTech)
         return withLg(rTech);
       for (const p of ET.petrochem ?? []) {
@@ -17527,7 +18892,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       if (rPow)
         return withLg(rPow);
       if (goal === "allTech" && needCd) {
-        const waitTech = nextInfraTechStep(v, allTechNames, true);
+        const waitTech = nextInfraTechStep(v, uniqTechs, true);
         if (waitTech)
           return withLg(waitTech);
       }
@@ -17592,7 +18957,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       whenOff: (v, ctx) => gateStep(v, ctx, "off"),
       duties: () => [{ duty: "endgame: Drafting Bureau, Refinery & infrastructure, petrochem, and supply chain scaling", owner: "Core plan", done: cfg.dir_endgame === true }]
     });
-    cp._endgame = { endgameDecide, gateStep, egContext, CHAIN, MINES_PER_SMELTER, solveChain, maxTier, reclaimStep, scaleDecide, powerGridPlan, powerGridDecide, draftingStep, ownPowerStep, lategameDecide };
+    cp._endgame = { endgameDecide, gateStep, egContext, CHAIN, MINES_PER_SMELTER, solveChain, maxTier, reclaimStep, scaleDecide, powerGridPlan, powerGridDecide, draftingStep, ownPowerStep, lategameDecide, masterRefinerStep, qualityControlStep, courierAchStep, allPointsStep, powerAchStep, collectorStep };
   }
 
   // src/core-plan/directors/index.js
@@ -17823,6 +19188,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         totalBuildings: groups.reduce((a, g) => a + g.count, 0) + Object.values(pool).reduce((a, n) => a + n, 0),
         unlocked: (b) => b === B.CAMP || b === B.FARM || (st.unlocked_buildings ?? []).includes(b),
         acresOwned: STARTER_ACRES3 + s.landBought,
+        acreCap: core.hq?.acreCap?.(st, 0, s.catalog) ?? ACRE_CAP3,
         freeAcres: Math.max(0, STARTER_ACRES3 + s.landBought - s.acresUsed),
         courierReadyAt: st.courier_ready_at ?? 0,
         courierWaitTicks: s.tickNow > 0 ? Math.max(0, (st.courier_ready_at ?? 0) - s.tickNow) : 0,
@@ -17830,7 +19196,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         research: st.research,
         queue: st.research_queue ?? [],
         researchIdle: !st.research && !(st.research_queue ?? []).length,
-        canQueue: !!st.premium && Array.isArray(st.research_queue),
+        canQueue: Array.isArray(st.research_queue) && st.research_queue.length < (core.hq?.researchQueueCap?.(st, s.catalog) ?? (st.premium ? 5 : 1)),
         nextGroupId: st.next_group_id ?? 0,
         shipId: st.next_shipment_id ?? 0,
         standing: st.standing_fills ?? {},
@@ -18741,8 +20107,9 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       const needAcres = Math.max(0, s.bld(b).acres - (s.freeAcres - boosterAcresHeld(s)));
       const floor = moneyFloor(s, s.drawOf(b));
       if (needAcres > 0) {
-        if (s.acresOwned + needAcres > ACRE_CAP3)
-          return { wait: `${why}: Heartland is at its ${ACRE_CAP3}-acre cap`, wall: true };
+        const cap = s.acreCap ?? ACRE_CAP3;
+        if (s.acresOwned + needAcres > cap)
+          return { wait: `${why}: Heartland is at its ${cap}-acre cap`, wall: true };
         const lc = landCost(s, needAcres);
         const inc = r == null ? 0 : S.incomePerMin(s, r);
         const top = acrePrice(s.landBought + needAcres - 1);
@@ -18783,8 +20150,8 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       if (s.money < cfg.boosterMinCash * 100)
         return;
       if (s.freeAcres < 1) {
-        const want = Math.max(1, cfg.boosterAcres);
-        if (s.acresOwned + want > ACRE_CAP3)
+        const want = Math.max(1, cfg.boosterAcres), acreCap = s.acreCap ?? ACRE_CAP3;
+        if (s.acresOwned + want > acreCap)
           return;
         const cap = Math.max(cfg.maxAcrePriceCritical, s.money / 100 * Math.max(cfg.landCashShare, 0.1)) * 100;
         if (acrePrice(s.landBought + want - 1) > cap) {
@@ -19165,7 +20532,8 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         ...cp.stage === "END" && cp.lategameStage ? (cp.lategame ?? []).map((e) => {
           const m = /^(L\d) (ok|NO):/.exec(e);
           return m ? [m[1] + " · " + (lgName(m[1]) ?? ""), m[2] === "ok" ? "✓" : "·"] : [e, ""];
-        }) : []
+        }) : [],
+        ...cp.stage === "END" && cp.achievements?.total > 0 ? [["Achievements", cp.achievements.unlocked + " / " + cp.achievements.total]] : []
       ];
     }
     const cpMode = (c) => c.resumeIn ? "resuming Live in " + c.resumeIn + " s" : c.running ? c.dryRun ? "dry run" : "live" : "stopped";
@@ -20405,6 +21773,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
   var mw = boot("module watch", () => createModuleWatch(core));
   boot("Auto modules", () => createAutoModules(core, mw));
   boot("Auto courier", () => createAutoCourier(core));
+  boot("Auto HQ", () => createAutoHq(core));
   var cp = boot("Core plan", () => createCorePlan(core));
   for (const [name, reg] of Object.entries(DIRECTOR_BOOT)) {
     boot(name, () => cp && reg(cp, core));

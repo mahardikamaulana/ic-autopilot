@@ -18,6 +18,9 @@ export const sameSet = (a, b) => a.length === b.length && a.every((x) => b.inclu
 export function createExpandEval(cp, core, cfg, { getKeep }) {
   const P = core.planner;
   const PC = core.plans.current().core, MAX_SHELVES = PC.maxShelves;
+  const capOf = (st, lv) => core.hq?.acreCap?.(st, lv) ?? CAP[lv];
+  const demandMultOf = (st) => core.hq?.retailDemandMult?.(st) ?? 1;
+  const maxShelvesOf = (st) => core.hq?.maxShelves?.(st, MAX_SHELVES) ?? MAX_SHELVES;
   const NAMES = core.REGION_NAMES;
   const usd = cp._usd;
 
@@ -57,15 +60,15 @@ export function createExpandEval(cp, core, cfg, { getKeep }) {
   function goodsFor(v, ctx, r, ch) {
     const rows = ctx.retailBoard?.shelves?.[r] ?? ctx.retailBoard?.shelves?.[String(r)];
     if (!ctx.retail?.goods || !rows) return null;
-    const share = shareIn(ctx.retailBoard, v.st, r);
+    const share = shareIn(ctx.retailBoard, v.st, r), mult = demandMultOf(v.st);
     return ctx.retail.goods.flatMap((g) => {
       const rc = v.C.recipes[g.rid], row = rows[g.id];
       if (!rc || !row || rc.building !== ch.b.ws || !(g.ppu > 0) || !(rc.inputs ?? []).every((x) => x.item === ch.plId)) return [];
-      return [{ id: g.id, name: g.name, rid: g.rid, unitCents: Math.floor((g.base ?? 0) * row.price / 10000 * Q0), planksPerUnit: g.ppu, unitsPerWorkshopHour: out1(rc) * runsH(rc, ch.rate(rc)), demandPerHour: row.appetite / 240 * share * TICKS_H, floorOk: true, region: r }];
+      return [{ id: g.id, name: g.name, rid: g.rid, unitCents: Math.floor((g.base ?? 0) * row.price / 10000 * Q0), planksPerUnit: g.ppu, unitsPerWorkshopHour: out1(rc) * runsH(rc, ch.rate(rc)), demandPerHour: row.appetite / 240 * share * mult * TICKS_H, floorOk: true, region: r }];
     });
   }
 
-  const allocFor = (goods, ws, saws, ch, r) => core.retailAlloc({ goods, supply: { Planks: saws * ch.planksPerSaw }, workshops: { owned: ws, buildable: 0 }, stores: { [r]: 1 }, cfg: { maxShelves: MAX_SHELVES, moveGainPct: 0 } });
+  const allocFor = (goods, ws, saws, ch, r, st = null) => core.retailAlloc({ goods, supply: { Planks: saws * ch.planksPerSaw }, workshops: { owned: ws, buildable: 0 }, stores: { [r]: 1 }, cfg: { maxShelves: maxShelvesOf(st), moveGainPct: 0 } });
   const priceN = (v, k, ch, n) => { let c = 0; for (let i = 0; i < n; i++) c += P.price(v.bld(ch.b[k]).cost, v.ownedAll(v.bld(ch.b[k]).name), i); return c; };
   const feeOf = (v, r, ...ships) => { const cu = core.courierCU?.(v.st) ?? 10000; return ships.reduce((a, s) => a + Object.entries(s).reduce((b, [i, n]) => b + Math.max(0, n * (v.C.items[i]?.cargo_weight ?? 1) - cu) * 5 * HOPS[r], 0), 0); };
 
@@ -81,7 +84,7 @@ export function createExpandEval(cp, core, cfg, { getKeep }) {
     if (!ch) return { why: 'catalog lacks the chain (Lumber Camp, Sawmill, Workshop, Retail Store, Fell Wood, Saw Planks)' };
     const goods = goodsFor(v, ctx, r, ch);
     if (!goods?.length) return { why: NAMES[r] + ': no board row for a Planks good' };
-    const rg = region(v, r), capA = CAP[level];
+    const rg = region(v, r), capA = capOf(v.st, level);
     const best = goods.filter((g) => g.demandPerHour > 0 && g.unitsPerWorkshopHour > 0).sort((a, b) => b.unitCents * b.unitsPerWorkshopHour - a.unitCents * a.unitsPerWorkshopHour)[0];
     if (!best) return { why: NAMES[r] + ': no demand for a Planks good' };
     const plH = best.unitsPerWorkshopHour * best.planksPerUnit;
@@ -97,7 +100,7 @@ export function createExpandEval(cp, core, cfg, { getKeep }) {
     if (!total) return { why: NAMES[r] + ': one Workshop chain does not fit ' + capA + ' acres' };
     const add = { ws: total.ws - have.ws, saws: total.saws - have.saws, camps: total.camps - have.camps, stores: total.stores - have.stores };
     if (!add.ws && !add.saws && !add.camps) return { why: NAMES[r] + ': level ' + level + ' adds nothing' };
-    const al = allocFor(goods, total.ws, total.saws, ch, r), al0 = have.ws ? allocFor(goods, have.ws, have.saws, ch, r) : null;
+    const al = allocFor(goods, total.ws, total.saws, ch, r, v.st), al0 = have.ws ? allocFor(goods, have.ws, have.saws, ch, r, v.st) : null;
     const dph = al.dollarsPerHour - (al0?.dollarsPerHour ?? 0);
     const onR = (rid) => rg.groups.filter((g) => g.building === ch.b.ws && g.recipe === rid).reduce((a, g) => a + g.count, 0);
     const ws = {};
@@ -150,7 +153,7 @@ export function createExpandEval(cp, core, cfg, { getKeep }) {
     for (let r = 1; r < NAMES.length; r++) {
       const lv = v.st.charters?.[r] ?? 0, lb = v.st.land_bought?.[r] ?? 0;
       if (lv >= 3) continue;
-      const add = CAP[lv + 1] - lb;
+      const add = capOf(v.st, lv + 1) - lb;
       if (add > 0) best = Math.min(best, (BASE[r] * MULT[lv + 1] + P.landCost(P.firstAcre(r), lb, add)) / add);
     }
     return best;

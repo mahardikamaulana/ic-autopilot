@@ -10,6 +10,14 @@ export function createAutoModules(core, mwArg) {
   const { modId, usedCells, fleetCells, freeModules } = core.modules;
   const h = core.h;
   const CELLS = ['0,-1', '1,-1', '-1,0', '1,0', '-1,1', '0,1'];
+  const HEX_EDGES = [
+    ['0,-1', 0, '1,-1', 3],
+    ['1,-1', 5, '1,0', 2],
+    ['1,0', 4, '0,1', 1],
+    ['0,1', 3, '-1,1', 0],
+    ['-1,1', 2, '-1,0', 5],
+    ['-1,0', 1, '0,-1', 4],
+  ];
   const FLEET_CELLS = ['0', '1'];
   const FLEET_KINDS = new Set([61, 62]);
   const CELL_NAME = { '0,-1': 'upper left', '1,-1': 'upper right', '-1,0': 'left', '1,0': 'right', '-1,1': 'lower left', '0,1': 'lower right' };
@@ -25,6 +33,11 @@ export function createAutoModules(core, mwArg) {
   const MD_PER_QUIRK_H = 7200 / 240;
   const COST = [1000, 10000, 100000];
   const FUEL_ITEM = core.FUEL_ITEM ?? 60;
+  const INSPIRATION_ITEM = 135, MANIFEST_SEAL_ITEM = 138, TUNE_INSP_COST = 1500, TUNE_SEAL_COST = 1;
+  const COLORS = ['b', 'r', 'g', 'y'];
+  const COLOR_NAME = { b: 'Blue', r: 'Red', g: 'Green', y: 'Yellow' };
+  const sealStock = (st) => core.achievements?.totalStock?.(st, MANIFEST_SEAL_ITEM)
+    ?? ((Number(st?.items?.[MANIFEST_SEAL_ITEM]) || 0) + Object.values(st?.stock ?? {}).reduce((a, r) => a + (Number(r?.[MANIFEST_SEAL_ITEM]) || 0), 0));
   const qf = (q) => 0.95 + 0.19 * q / (q + 10);
   const succ = (tier, focus, bonus) => Math.min(95, Math.floor(([90, 70, 50][tier] - 5 * focus) * (100 + bonus) / 100));
   const layoutKey = (b, mods) => b + JSON.stringify(mods);
@@ -33,13 +46,55 @@ export function createAutoModules(core, mwArg) {
   const drawsPct = (g) => (usedCells(g).length ? drawsMemo.get(layoutKey(g.building, curMods(g))) ?? 100 : 100);
   const MAX_FAILS = 3;
   const cfg = { cycleMs: 5000, confirmMs: 10000, backoffMs: 5000, margin: 0.02, replanMs: 60000 };
-  const conf = { on: true, fleet: true };
+  const conf = { on: true, fleet: true, achievements: true, tuneResonator: false };
   const usd = (c) => (c < 0 ? '−$' : '$') + Math.abs(c / 100).toLocaleString('en-US', { maximumFractionDigits: 2 });
   const same = (a, b) => a != null && b != null && String(a) === String(b);
   const movable = (d) => KNOWN.has(d.kind);
   const pctOf = (d, k) => (d?.quirks ?? []).filter((q) => q?.kind === k).reduce((a, q) => a + (k === 'Insightful' ? q.pct ?? 0 : 1), 0);
 
-  function plan(st, catalog, engine, { margin = cfg.margin, fleet = conf.fleet } = {}) {
+  function achievementLayout(st, groups, pool, def) {
+    const unlocked = core.achievements?.unlockedSet?.(st) ?? new Set();
+    if (!unlocked.has(21)) {
+      const isSpec = (id, b) => (def(id)?.quirks ?? []).some((q) => q?.kind === 'Specialist' && Number(q.building) === Number(b));
+      for (const g of groups) {
+        if (g.fleet || g.lab || !g.open.length) continue;
+        if (Object.values(g.fixed).some((id) => !isSpec(id, g.building))) continue;
+        const cands = pool.filter((id) => isSpec(id, g.building));
+        if (cands.length >= g.open.length) {
+          return { achId: 21, group: g, cells: Object.fromEntries(g.open.map((c, i) => [c, cands[i]])) };
+        }
+      }
+    }
+    if (!unlocked.has(29)) {
+      const sidesOf = (id) => { const s = def(id)?.sides; return typeof s === 'string' && s.length === 6 ? s : null; };
+      const sideCands = pool.filter((id) => sidesOf(id) != null);
+      if (sideCands.length >= 6) {
+        const edgesOk = (placed) => HEX_EDGES.every(([a, sa, b, sb]) => !(a in placed && b in placed) || sidesOf(placed[a])[sa] === sidesOf(placed[b])[sb]);
+        for (const g of groups) {
+          if (g.fleet || g.lab || g.open.length + Object.keys(g.fixed).length !== 6) continue;
+          if (Object.values(g.fixed).some((id) => !sidesOf(id)) || !edgesOk(g.fixed)) continue;
+          const placed = { ...g.fixed }, used = new Set(Object.values(g.fixed));
+          let visits = 0, solved = null;
+          const dfs = (idx) => {
+            if (solved || ++visits > 5000) return;
+            if (idx === g.open.length) { solved = Object.fromEntries(g.open.map((c) => [c, placed[c]])); return; }
+            const cell = g.open[idx];
+            for (const id of sideCands) {
+              if (used.has(id)) continue;
+              placed[cell] = id;
+              if (edgesOk(placed)) { used.add(id); dfs(idx + 1); used.delete(id); if (solved) return; }
+              delete placed[cell];
+            }
+          };
+          dfs(0);
+          if (solved) return { achId: 29, group: g, cells: solved };
+        }
+      }
+    }
+    return null;
+  }
+
+  function plan(st, catalog, engine, { margin = cfg.margin, fleet = conf.fleet, achievements = conf.achievements, tuneResonator = conf.tuneResonator } = {}) {
     const items = new Map((catalog.items ?? []).map((i) => [i.id, i.base_value ?? 0]));
     const recipes = new Map((catalog.recipes ?? []).map((r) => [r.id, r]));
     const bName = new Map((catalog.buildings ?? []).map((b) => [b.id, b.name]));
@@ -66,8 +121,12 @@ export function createAutoModules(core, mwArg) {
       const f = p.context ?? 0, s0 = succ(p.tier, f, bonus0), s1 = succ(p.tier, f, bonus1);
       return s1 > 0 ? a + 7200 / projTicks(p.product) * COST[p.tier] * (1 - s0 / s1) : a;
     }, 0);
+    const hqSpeed = core.hq?.productionSpeedBonus?.(st, catalog) ?? 0;
+    const calBonus = core.hq?.calibratorQualityBonus?.(st, catalog) ?? 0;
+    const fleetFuelBase = core.hq?.fleetFuelBonus?.(st, catalog) ?? 0;
+    const fleetSpdBonus = core.hq?.fleetSpeedBonus?.(st, catalog) ?? 0;
     const fuelBase = items.get(FUEL_ITEM) ?? 0;
-    const baseFleetSpd = Math.min(Math.max(0, Number(st.fleet_speed) || 0), 4) * 25;
+    const baseFleetSpd = Math.min(Math.max(0, Number(st.fleet_speed) || 0), 4) * 25 + fleetSpdBonus;
     const truckShips = (st.shipments ?? []).filter((s) => (s.trucks ?? 0) > 0).map((s) => {
       const hops = hopsOf(s.from_region ?? s.region ?? 0, s.corp_region ?? 0);
       const transit = Math.max(1, s.transit || s.remaining || Math.floor(240 * hops * 100 / (100 + baseFleetSpd)));
@@ -76,17 +135,18 @@ export function createAutoModules(core, mwArg) {
       return { hops, tripsH, trucks: s.trucks, cargoVal };
     });
     const fleetValue = (layout) => {
-      let cut = 0, spdBonus = 0;
+      let cut = fleetFuelBase, spdBonus = 0;
       for (const id of Object.values(layout)) {
         const d = def(id);
         if (!d || !FLEET_KINDS.has(d.kind)) return { u: -Infinity, m: 0, v: -Infinity };
         if (d.kind === 62) cut += Math.max(0, -(d.inputs_bonus ?? 0));
         if (d.kind === 61) spdBonus += Math.max(0, 15 - (d.ticks_bonus ?? 0));
       }
+      const baseCut = Math.min(50, fleetFuelBase);
       cut = Math.min(50, cut);
       let u = 0;
       for (const s of truckShips) {
-        if (cut > 0) u += s.tripsH * (Math.floor(5 * s.hops) - Math.floor(5 * s.hops * (100 - cut) / 100)) * fuelBase;
+        if (cut > baseCut) u += s.tripsH * (Math.floor(5 * s.hops * (100 - baseCut) / 100) - Math.floor(5 * s.hops * (100 - cut) / 100)) * fuelBase;
         if (spdBonus > 0) {
           const perTruckVal = s.cargoVal > 0 ? (s.cargoVal / Math.max(1, s.trucks)) * 0.02 : 100;
           u += s.tripsH * ((100 + baseFleetSpd + spdBonus) / (100 + baseFleetSpd) - 1) * perTruckVal;
@@ -100,8 +160,9 @@ export function createAutoModules(core, mwArg) {
       if (g.lab) m = mdSaved(g.bonus, g.bonus + sumQ(layout, 'Insightful'));
       else {
         const r = report(g.building, layout), rc = g.rc, bd = bOf.get(g.building);
-        const t = Math.max(1, Math.floor(rc.ticks * 100 / (100 + r.speed)));
-        const q0 = rc.quality ?? 0, qm = (item) => (retail.has(item) ? qf(q0 + r.quality / 100) / qf(0) : 1);
+        const t = Math.max(1, Math.floor(rc.ticks * 100 / (100 + r.speed + hqSpeed)));
+        const q0 = rc.quality ?? 0, calCount = calBonus ? Object.values(layout).filter((id) => def(id)?.kind === 132).length : 0;
+        const qm = (item) => (retail.has(item) ? qf(q0 + (r.quality + calCount * calBonus) / 100) / qf(0) : 1);
         u = g.count * g.rate * 7200 / t * (worth(rc.outputs, qm) * r.outputs_pct / 100 - worth(rc.inputs) * r.inputs_pct / 100)
           - g.count * ((bd?.draws?.power ?? 0) * POWER_CPH + (bd?.draws?.water ?? 0) * WATER_CPH) * r.draws_pct / 100;
         m = MD_PER_QUIRK_H * sumQ(layout, 'Instrumented');
@@ -211,8 +272,9 @@ export function createAutoModules(core, mwArg) {
       rows.push({ group: g.id, name: g.name, now: pn.u, best: pb.u, nowM: pn.m, bestM: pb.m });
       cur += pn.u; top += pb.u; curM += pn.m; topM += pb.m;
     });
-    const adopt = (top - cur > 1e-6 && top - cur >= margin * Math.abs(cur)) || (top - cur > -1e-6 && topM - curM > 1e-6);
-    const target = Object.fromEntries(groups.map((g) => [g.id, { ...g.fixed, ...(adopt ? bestCells[g.id] : g.cur) }]));
+    const achPlan = achievements && st.achievements != null ? achievementLayout(st, groups, pool, def) : null;
+    const adopt = !!achPlan || (top - cur > 1e-6 && top - cur >= margin * Math.abs(cur)) || (top - cur > -1e-6 && topM - curM > 1e-6);
+    const target = Object.fromEntries(groups.map((g) => [g.id, { ...g.fixed, ...(achPlan ? (g.id === achPlan.group.id ? achPlan.cells : g.cur) : adopt ? bestCells[g.id] : g.cur) }]));
     const where = new Map();
     for (const g of groups) for (const [cell, m] of Object.entries(g.cur)) where.set(m, { group: g.id, cell });
     const to = new Map();
@@ -230,6 +292,7 @@ export function createAutoModules(core, mwArg) {
       const why = b ? gname(b.group) + ' ' + gain(b.group) : 'it costs ' + gname(a.group) + ' ' + usd(-best(groups.find((g) => g.id === a.group), [m]).v) + '/h';
       moves.push({ module: m, from: a, to: b, text, why });
     }
+    /** @type {any[]} */
     const steps = [
       ...moves.filter((x) => x.from).map((x) => x.from.group === 'fleet'
         ? { msg: { type: 'RemoveFleetModule', slot: Number(x.from.cell) }, module: x.module, text: 'remove ' + x.text }
@@ -238,16 +301,60 @@ export function createAutoModules(core, mwArg) {
         ? { msg: { type: 'InstallFleetModule', slot: Number(x.to.cell), module: x.module }, module: x.module, text: 'install ' + x.text }
         : { msg: { type: 'InstallModule', group: x.to.group, cell: x.to.cell, module: x.module }, module: x.module, text: 'install ' + x.text }),
     ];
+    if (tuneResonator && !steps.length && (st.items?.[INSPIRATION_ITEM] ?? 0) >= TUNE_INSP_COST && sealStock(st) >= TUNE_SEAL_COST) {
+      const countCouplings = (layout, cell, color) => {
+        let hits = 0;
+        for (const [a, , b, sb] of HEX_EDGES) {
+          if (a !== cell) continue;
+          const nbId = layout[b];
+          if (nbId != null && def(nbId)?.sides?.[sb] === color) hits++;
+        }
+        return hits;
+      };
+      for (const g of groups) {
+        if (g.fleet || g.lab) continue;
+        const lay = target[g.id] ?? {};
+        for (const [cell, m] of Object.entries(lay)) {
+          const d = def(m);
+          if (!d?.tunable) continue;
+          const curColor = d.sides?.[0] ?? null;
+          const curMatches = curColor ? countCouplings(lay, cell, curColor) : 0;
+          let bestColor = null, bestMatches = curMatches;
+          for (const c of COLORS) {
+            if (c === curColor) continue;
+            const mc = countCouplings(lay, cell, c);
+            if (mc > bestMatches) { bestMatches = mc; bestColor = c; }
+          }
+          if (bestColor) {
+            const name = d.name || mw.name(d);
+            moves.push({
+              module: m, from: { group: g.id, cell }, to: { group: g.id, cell },
+              text: name + ': tune ' + (COLOR_NAME[curColor] ?? curColor ?? '?') + ' → ' + COLOR_NAME[bestColor],
+              why: gname(g.id) + ' ' + curMatches + ' → ' + bestMatches + ' couplings (1,500 Insp + 1 Seal)',
+            });
+            steps.push({ msg: { type: 'TuneModule', module: m, color: bestColor }, module: m, text: 'tune ' + name + ' to ' + COLOR_NAME[bestColor] });
+            break;
+          }
+        }
+        if (steps.length) break;
+      }
+    }
     return { target, moves, steps, cur, best: adopt ? top : cur, top, curM, topM, rows, adopt, drawsPct: drawsOut };
   }
 
   const isFleetStep = (s) => s.msg.type === 'RemoveFleetModule' || s.msg.type === 'InstallFleetModule';
   const isRemoveStep = (s) => s.msg.type === 'RemoveModule' || s.msg.type === 'RemoveFleetModule';
+  const isTuneStep = (s) => s.msg.type === 'TuneModule';
   const cellOf = (st, s) => (isFleetStep(s)
     ? (fleetCells(st).find(([slot]) => Number(slot) === Number(s.msg.slot))?.[1] ?? null)
     : modId(st.groups?.[s.msg.group]?.modules?.[s.msg.cell]));
-  const done = (st, s) => (isRemoveStep(s) ? !same(cellOf(st, s), s.module) : same(cellOf(st, s), s.module));
-  const valid = (st, s) => (isRemoveStep(s) ? same(cellOf(st, s), s.module)
+  const defOf = (st, id) => st?.module_defs?.[id] ?? st?.module_defs?.[String(id)] ?? null;
+  const done = (st, s) => (isTuneStep(s)
+    ? defOf(st, s.module)?.sides === s.msg.color.repeat(6)
+    : isRemoveStep(s) ? !same(cellOf(st, s), s.module) : same(cellOf(st, s), s.module));
+  const valid = (st, s) => (isTuneStep(s)
+    ? !!defOf(st, s.module)?.tunable && (st?.items?.[INSPIRATION_ITEM] ?? 0) >= TUNE_INSP_COST && sealStock(st) >= TUNE_SEAL_COST && defOf(st, s.module)?.sides !== s.msg.color.repeat(6)
+    : isRemoveStep(s) ? same(cellOf(st, s), s.module)
     : cellOf(st, s) == null && freeModules(st).some((d) => same(d.id, s.module)));
 
   let unloaded = false, busy = false, loopTimer = null, job = null, fails = 0, retryAt = 0, lastSig = '', lastAt = 0;
@@ -262,9 +369,13 @@ export function createAutoModules(core, mwArg) {
   const midMove = () => !!job && job.steps.some((s) => (s.msg.type === 'InstallModule' || s.msg.type === 'InstallFleetModule') && job.removed.has(s.module));
   const sigOf = (st) => JSON.stringify([
     Object.entries(st.groups ?? {}).map(([id, g]) => [id, g.count, g.recipe, g.paused, g.modules]),
-    Object.keys(st.module_defs ?? {}),
+    Object.entries(st.module_defs ?? {}).map(([id, d]) => [id, d?.sides]),
     st.fleet_modules,
     st.fleet_speed,
+    st.hq?.nodes,
+    st.achievements,
+    (st.items?.[INSPIRATION_ITEM] ?? 0) >= TUNE_INSP_COST,
+    sealStock(st) >= TUNE_SEAL_COST,
     (st.shipments ?? []).filter((s) => (s.trucks ?? 0) > 0).map((s) => [s.from_region ?? s.region ?? 0, s.corp_region ?? 0, s.trucks, s.transit]),
   ]);
 
@@ -341,6 +452,15 @@ export function createAutoModules(core, mwArg) {
     ensureLoop(); render();
     return on;
   }
+  function setTuneResonator(on) {
+    on = !!on;
+    if (conf.tuneResonator === on) return on;
+    conf.tuneResonator = on; save();
+    lastSig = '';
+    note('info', 'Tune Resonator ' + (on ? 'on' : 'off'));
+    ensureLoop(); render();
+    return on;
+  }
   const status = () => (conf.on ? 'on' : 'off') + ': ' + (info.cur != null ? usd(info.cur) + '/h from modules, best ' + usd(info.best) + '/h' : '') + (info.moves.length ? '; ' + info.moves.length + ' move(s) pending' : '') + (info.note ? '; ' + info.note : '');
 
   const CSS = '.am-box{margin:0 0 12px;padding:10px 12px;border:1px solid var(--border,rgba(255,255,255,.12));border-radius:8px;background:var(--surface-2,rgba(255,255,255,.03));font-size:12px;line-height:1.45}' +
@@ -366,20 +486,23 @@ export function createAutoModules(core, mwArg) {
     if (!box) {
       const input = h('input', { type: 'checkbox', role: 'switch', 'aria-label': 'Auto modules', onchange: (e) => set(e.target.checked) });
       const fleetIn = h('input', { type: 'checkbox', 'aria-label': 'Include fleet', 'data-am': 'fleet', onchange: (e) => setFleet(e.target.checked) });
+      const tuneIn = h('input', { type: 'checkbox', 'aria-label': 'Tune Resonator', 'data-am': 'tune', onchange: (e) => setTuneResonator(e.target.checked) });
       box = h('div', { class: 'am-box', 'data-am': 'box' },
         h('div', { class: 'am-head' },
           h('label', { class: 'am-sw', title: 'Arrange the modules over the group sockets for the most value per hour' }, input, h('span', { class: 'am-track' }), h('span', {}, 'Auto modules')),
           h('label', { class: 'am-opt', title: 'Include the 2 Fleet sockets on Logistics (Overclock and Refiner modules)' }, fleetIn, h('span', {}, 'Include fleet')),
+          h('label', { class: 'am-opt', title: 'Automatically tune a tunable Harmonic Resonator (1,500 Inspiration + 1 Manifest Seal) when another color gives more couplings' }, tuneIn, h('span', {}, 'Tune Resonator')),
           h('span', { class: 'am-val', 'data-am': 'val' })),
         h('div', { class: 'am-muted', 'data-am': 'note', 'aria-live': 'polite' }), h('ul', { class: 'am-list', 'data-am': 'moves' }), h('ul', { class: 'am-list am-muted', 'data-am': 'log' }));
       uiSig = '';
     }
     if (box.previousElementSibling !== head) head.after(box);
-    const sig = JSON.stringify([conf.on, conf.fleet, info, log]);
+    const sig = JSON.stringify([conf.on, conf.fleet, conf.tuneResonator, info, log]);
     if (sig === uiSig) return;
     uiSig = sig;
     box.querySelector('input[role="switch"]').checked = conf.on;
     box.querySelector('[data-am="fleet"]').checked = conf.fleet;
+    box.querySelector('[data-am="tune"]').checked = conf.tuneResonator;
     box.querySelector('[data-am="val"]').textContent = info.cur != null ? 'Modules add ' + usd(info.cur) + '/h now · best ' + usd(info.best) + '/h' + (info.bestM ? ' (MD ' + info.curM.toFixed(0) + ' → ' + info.bestM.toFixed(0) + '/h, tie-break only)' : '') : '';
     const nt = box.querySelector('[data-am="note"]');
     nt.textContent = info.note || ''; nt.hidden = !info.note;
@@ -395,19 +518,30 @@ export function createAutoModules(core, mwArg) {
     inject();
   }
 
-  { const o = core.settings(KEY).load(); if (typeof o?.on === 'boolean') conf.on = o.on; if (typeof o?.fleet === 'boolean') conf.fleet = o.fleet; }
+  { const o = core.settings(KEY).load(); if (typeof o?.on === 'boolean') conf.on = o.on; if (typeof o?.fleet === 'boolean') conf.fleet = o.fleet; if (typeof o?.tuneResonator === 'boolean') conf.tuneResonator = o.tuneResonator; }
   W.autoModules = {
-    set, setFleet, stop: () => set(false), status, cfg, conf, drawsPct,
+    set, setFleet, setTuneResonator, stop: () => set(false), status, cfg, conf, drawsPct,
     get running() { return conf.on || midMove(); },
     plan: () => { const r = read(true); return r?.engine?.moduleReport ? plan(r.st, r.catalog, r.engine) : null; },
-    exportCfg: () => ({ on: conf.on, fleet: conf.fleet }),
+    exportCfg: () => ({ on: conf.on, fleet: conf.fleet, tuneResonator: conf.tuneResonator }),
     importCfg(o) {
       const applied = [], skipped = [];
       if (typeof o?.on === 'boolean') { set(o.on); applied.push('on'); } else skipped.push('on');
       if (typeof o?.fleet === 'boolean') { setFleet(o.fleet); applied.push('fleet'); }
+      if (typeof o?.tuneResonator === 'boolean') { setTuneResonator(o.tuneResonator); applied.push('tuneResonator'); }
       return { applied, skipped };
     },
-    _plan: plan, _step: step, _info: info,
+    _plan: plan, _step: step, _info: info, _achievementLayout: (st, catalog) => {
+      const defs = st.module_defs ?? {};
+      const def = (id) => defs[id] ?? defs[String(id)] ?? null;
+      const groups = Object.entries(st.groups ?? {}).filter(([, g]) => g.count > 0 && !g.paused && g.recipe != null).map(([id, g]) => {
+        const fixed = {}, cur = {};
+        for (const [cell, m] of usedCells(g)) { const d = def(modId(m)); (d && movable(d) ? cur : fixed)[cell] = modId(m); }
+        return { id: Number(id), building: g.building, fixed, cur, open: CELLS.filter((c) => !(c in fixed)) };
+      });
+      const pool = [...freeModules(st).filter(movable).map((d) => d.id), ...groups.flatMap((g) => Object.values(g.cur))];
+      return achievementLayout(st, groups, pool, def);
+    },
     _unload() { unloaded = true; loopTimer?.(); loopTimer = null; domOff?.(); styleEl?.remove(); box?.remove(); mounted = false; },
   };
   ensureLoop();

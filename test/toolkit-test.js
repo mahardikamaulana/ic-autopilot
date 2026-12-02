@@ -164,12 +164,15 @@ function labState({ labs = { 0: 1 }, make = ['Planks', 'Iron Sheet', 'Wooden Fra
     const calls = [];
     globalThis.earlyGame = { running: true, stop: () => calls.push('ap') };
     globalThis.cdFarm = { running: true, stop: () => calls.push('cd') };
-    assert.deepStrictEqual(core.stopAll('test'), ['Autopilot', 'CD Farm']);
-    assert.deepStrictEqual(calls, ['ap', 'cd']);
+    globalThis.autoHq = { running: true, stop: () => calls.push('hq'), exportCfg: () => ({ on: false, preset: 'autopilot', maxLevel: 91, reserveCash: 0 }) };
+    assert.deepStrictEqual(core.stopAll('test'), ['Autopilot', 'CD Farm', 'Auto HQ']);
+    assert.deepStrictEqual(calls, ['ap', 'cd', 'hq']);
+    assert.ok('autoHq' in JSON.parse(core.exportConfig()), 'exportConfig includes autoHq');
     globalThis.earlyGame = { running: false, stop: () => calls.push('x') };
     globalThis.cdFarm = { running: false, stop: () => calls.push('x') };
+    globalThis.autoHq = undefined;
     assert.deepStrictEqual(core.stopAll('test'), []);
-    assert.strictEqual(calls.length, 2);
+    assert.strictEqual(calls.length, 3);
     assert.ok(core.ledger.text().includes('stop all (test)'));
   });
 
@@ -1935,7 +1938,7 @@ const loadUt = () => { fresh(); globalThis.autoUtil?._unload?.(); globalThis.aut
     assert.deepStrictEqual(x.core.lategame.stages.map((st) => st.id), ['E', 'F', 'G']);
     assert.deepStrictEqual(x.core.lategame.conditions.map((c) => c.id), ['L1', 'L2', 'L3', 'L4']);
     assert.strictEqual(x.core.directors.endgame.on, true);
-    assert.strictEqual(x.core.directors.endgame.defaults.lategameGoal, 'supplyChain');
+    assert.strictEqual(x.core.directors.endgame.defaults.lategameGoal, 'achievements');
     const c = P.copy({ n: 1, l: [2] });
     assert.ok(c.l !== P.copy(c).l, 'copy copies arrays');
   });

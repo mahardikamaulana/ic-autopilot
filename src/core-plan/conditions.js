@@ -166,7 +166,8 @@ export function createConditions(core, cfg, DEFAULTS, PLAN, { directors, getCore
     if (!PLAN.land.stages.includes(stage)) return { wait: 'land: stage ' + stage + ' land is bought by the buildout director with its blocks' };
     if (block) return { wait: 'land: ' + block };
     if (!v.cottonGroup) return { wait: 'land: no running Cotton Farm group to add to' };
-    if (v.acresOwned >= ACRE_CAP) return { wait: 'land: Heartland cap (' + ACRE_CAP + ' acres)' };
+    const acreCap = core.hq?.acreCap?.(v.st, 0, v.catalog) ?? ACRE_CAP;
+    if (v.acresOwned >= acreCap) return { wait: 'land: Heartland cap (' + acreCap + ' acres)' };
     const farm = v.idB('Farm'), farmCents = P.price(v.bld(farm).cost, v.ownedAll('Farm'), 0);
     const needAcre = v.freeAcres - cfg.bufferAcres < 1;
     const cost = farmCents + (needAcre ? v.nextAcreCents : 0);
@@ -264,7 +265,7 @@ export function createConditions(core, cfg, DEFAULTS, PLAN, { directors, getCore
     try {
       const caps = [ctx.retail?.demandPlanksH > 0 ? ctx.retail.demandPlanksH : null, ctx.retailFail && typeof ctx.retailCap === 'number' ? ctx.retailCap / M.engineModel(v.C).wsPerPlank : null].filter((x) => typeof x === 'number');
       const planksCap = caps.length ? Math.min(...caps) : undefined;
-      rule = M.landRule(landInput(v, ctx), v.C, { wallCd: PLAN.landRule.wallCd, batchType: PLAN.landRule.batchType, limitDivisor: PLAN.landRule.limitDivisor, cyclesPerHour: ctx.cyclesPerHour ?? cfg.cyclesPerHour, planksCap, cdPerHour: landCdRate(ctx) ?? undefined });
+      rule = M.landRule(landInput(v, ctx), v.C, { wallCd: PLAN.landRule.wallCd, batchType: PLAN.landRule.batchType, limitDivisor: PLAN.landRule.limitDivisor, cyclesPerHour: ctx.cyclesPerHour ?? cfg.cyclesPerHour, planksCap, cdPerHour: landCdRate(ctx) ?? undefined, acreCap: core.hq?.acreCap?.(v.st, 0, v.catalog) ?? ACRE_CAP });
     } catch (e) { console.error(e); }
     ctx.pendingInvest = [];
     for (const dir of directors) {
@@ -280,6 +281,7 @@ export function createConditions(core, cfg, DEFAULTS, PLAN, { directors, getCore
         out.L = (PLAN.lategame.conditions ?? []).map((c) => cond(c.id, ...core.plans.check(c, aLg)));
         const l3 = out.L.find((c) => c.id === 'L3')?.ok;
         out.lategameStage = l3 && (v.owned('Refinery') >= 1 || out.L.find((c) => c.id === 'L4')?.ok) ? 'G' : v.unlocked('Refinery') ? 'F' : 'E';
+        out.achievements = core.achievements?.summary?.(v.st, v.catalog) ?? null;
       }
     }
     if (!stage) {

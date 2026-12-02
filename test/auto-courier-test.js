@@ -40,6 +40,21 @@ const F = require('./cp-fixtures');
     assert.strictEqual(core.fleetFuelCut(stSentinel), 30);
     assert.strictEqual(core.fleetSpeed(stSentinel), 50);
     assert.strictEqual(core.fleetSpeed({ ...stSentinel, fleet_modules: [6, 5] }), 70);
+
+    // HQ + achievement stacking caps
+    const hqCourier = {
+      courier_levels: { capacity: 7, turnaround: 1 },
+      achievements: [6, 8, 9],
+      hq: { bought: 30, nodes: { 15: 5, 16: 5, 17: 5, 20: 4, 21: 2 } },
+      fleet_speed: 4,
+      fleet_modules: [5],
+      module_defs: { 5: { id: 5, kind: 62, inputs_bonus: -45 } },
+    };
+    assert.strictEqual(core.courierCU(hqCourier), 48000, '10k + 35k + 2k HQ + 1k Branch Office = 48k');
+    assert.strictEqual(core.courierCU({ ...hqCourier, courier_levels: { capacity: 8 } }), 50000, 'hard-capped at 50k');
+    assert.strictEqual(core.courierTurnaroundTicks(hqCourier), 14, '20 - 2 - 2 HQ - 2 Heavy Courier = 14');
+    assert.strictEqual(core.fleetFuelCut(hqCourier), 50, '10% HQ + 1% Full Throttle + 45% Refiner capped at 50%');
+    assert.strictEqual(core.fleetSpeed(hqCourier), 110, '100 base + 10 HQ Fleet Speed');
   });
 
   await F.t('autoCourier: requires Dispatch Office and active Auto ship profit jobs', () => {

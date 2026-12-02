@@ -29,6 +29,11 @@ export function registerLabDirector(cp, core) {
       const seen = new Set(rows.map(([n]) => n));
       const extra = T.lategamePreset.filter(([n]) => !seen.has(n) && v.idI(n) != null);
       rows = allQ10 ? [...extra, ...rows] : [...rows, ...extra];
+      const refB = v.idB('Refinery');
+      const hasRefProc = refB != null && Object.values(v.st.recipes ?? {}).some((r) => r.building === refB);
+      if (refB != null && v.unlocked('Refinery') && !core.achievements?.isUnlocked?.(v.st, 13) && !hasRefProc && v.idI('Fuel') != null) {
+        rows = [['Fuel', 0], ...rows.filter(([n]) => n !== 'Fuel')];
+      }
     }
     const list = rows.map(([n, focus]) => ({ product: v.idI(n), focus, tier: top.length && focus === 2 && rich ? 2 : 1 }));
     return list.some((e) => e.product == null) ? null : Object.assign(list, { label: top.length ? 'allocator list' : out?.finished === true && T.lategamePreset ? 'Lategame list' : 'Tier I list' });
@@ -93,7 +98,8 @@ export function registerLabDirector(cp, core) {
     const wantTarget = stage === 'END' && cfg.labTargetLategame > cfg.labTarget ? cfg.labTargetLategame : cfg.labTarget;
     if (owned < 1 || owned >= Math.min(wantTarget, T.maxLabs)) return { note: owned + ' Manufacturing Lab' + (owned === 1 ? '' : 's') + ' (target ' + wantTarget + ')' };
     const usd = cp._usd, bd = v.bld(lab), floor = ctx.floorCents ?? 0;
-    const free = v.freeAcres - cfg.bufferAcres, acres = Math.max(0, bd.acres - Math.max(0, free)), cap = stage === 'END' ? ACRE_CAP : Math.min(rule?.lastAcre ?? 0, ACRE_CAP);
+    const acreCap = core.hq?.acreCap?.(v.st, 0, v.catalog) ?? ACRE_CAP;
+    const free = v.freeAcres - cfg.bufferAcres, acres = Math.max(0, bd.acres - Math.max(0, free)), cap = stage === 'END' ? acreCap : Math.min(rule?.lastAcre ?? 0, acreCap);
     if (acres && !['C', 'D', 'END'].includes(stage)) return { note: 'second Lab: no free acre above the ' + cfg.bufferAcres + '-acre buffer (stage ' + (stage ?? '-') + ' buys no land for it)' };
     if (acres && v.acresOwned + acres > cap) return { note: 'second Lab: land rule closed (' + Math.max(0, free) + ' free acre(s) above the ' + cfg.bufferAcres + '-acre buffer, needs ' + bd.acres + '; ' + (rule ? 'acre #' + (v.acresOwned + acres) + ' is past #' + cap : 'no land rule') + ')' };
     const per = (bd.build_items ?? []).find((i) => i.item === v.idI('Iron Frame'))?.amount ?? 0, keep = cp._ifNeed(v, null), frames = v.has('Iron Frame');
@@ -148,6 +154,29 @@ export function registerLabDirector(cp, core) {
           steps: [{ msg: { type: 'SetRecipe', group: g.id, recipe: c.id }, until: (x) => x.st.groups?.[g.id]?.recipe === c.id }],
         },
       };
+    }
+    const refB = v.idB('Refinery');
+    if (refB != null && !core.achievements?.isUnlocked?.(v.st, 13) && !allGroups.some((x) => x.building === refB && x.process != null)) {
+      for (const g of allGroups.filter((x) => x.building === refB && x.count > 0 && !x.paused && x.recipe != null)) {
+        const curId = g.process ?? g.recipe, cur = recOf(curId);
+        if (!cur) continue;
+        const c = Object.values(v.st.recipes ?? {}).find((r) => r.id !== curId && r.building === refB && r.outputs?.[0]?.item === cur.outputs?.[0]?.item);
+        if (!c) continue;
+        const floor = v.st.layouts?.[curId], has = v.st.layouts?.[c.id];
+        if (floor?.cells && !has) {
+          const fa = cp._floorAction(ctx, LAB, 'adopt:' + c.id, c, floor.cells, 'adopt ' + c.name + ': the server did not apply the floor copy', { id: 'lab:adopt:floor:' + c.id, text: 'adopt Lab result: copy the floor of ' + cur.name + ' to ' + c.name });
+          if (fa.action) return { note: 'adopt ' + c.name + ' for Master Refiner: copy floor first', action: fa.action };
+          notes.push(fa.wait); continue;
+        }
+        return {
+          note: 'adopt ' + c.name + ' on ' + groupLabel(v, g) + ' (Master Refiner)',
+          action: {
+            id: 'lab:adopt:' + g.id + ':' + c.id,
+            text: 'adopt Lab result ' + c.name + ' on ' + groupLabel(v, g) + ' (Master Refiner)',
+            steps: [{ msg: { type: 'SetRecipe', group: g.id, recipe: c.id }, until: (x) => x.st.groups?.[g.id]?.recipe === c.id }],
+          },
+        };
+      }
     }
     return { note: notes.join('; ') || 'no Lab result beats a furniture recipe' };
   }

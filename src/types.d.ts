@@ -7,6 +7,8 @@ export interface CoreAPI {
   coreMath: any;
   retailAlloc: any;
   modules: any;
+  achievements: any;
+  hq: any;
   reserves: any;
   ledger: any;
   sock: any;

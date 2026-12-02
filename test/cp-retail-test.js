@@ -896,5 +896,19 @@ const memFn = () => { const m = {}; return (n) => ({ get: () => m[n] ?? {}, set:
     try { assert.strictEqual(items(st).length, 3, 'rivalStockHours 0: off'); } finally { c.cfg.rivalStockHours = 2; }
   });
 
+  await t('HQ Brand Office + Full Retail boost demand and Shelf Space raises maxShelves up to 6', () => {
+    const { cp: c } = F.load(['cp-retail']);
+    const st = storeSt();
+    const fBase = c._retail.facts(c._view(st, cat, []), F.ctxOf({ retailBoard: board() }));
+    st.achievements = [28];
+    st.hq = { bought: 20, nodes: { 22: 5, 23: 5, 24: 2 } };
+    const fHq = c._retail.facts(c._view(st, cat, []), F.ctxOf({ retailBoard: board() }));
+    assert.strictEqual(fBase.maxShelves, 4);
+    assert.strictEqual(fHq.maxShelves, 6);
+    const chBase = fBase.goods.find((g) => g.name === 'Chair');
+    const chHq = fHq.goods.find((g) => g.name === 'Chair');
+    assert.ok(Math.abs(fHq.demandH(chHq) / fBase.demandH(chBase) - 1.15) < 1e-9, 'demand scaled by +15%');
+  });
+
   done();
 })();
