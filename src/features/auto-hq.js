@@ -252,7 +252,7 @@ export function createAutoHq(core) {
       uiSig = '';
     }
     if (box.previousElementSibling !== head) head.after(box);
-    const r = read(true);
+    const r = read();
     if (r && !conf.on) {
       const p = plan(r.st, r.catalog);
       Object.assign(info, {

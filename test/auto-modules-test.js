@@ -251,6 +251,55 @@ const F = require('./cp-fixtures');
     assert.deepStrictEqual(tuneStep.msg, { type: 'TuneModule', module: 90, color: 'b' });
   });
 
+  await F.t('Real snapshot (live-2026-11-28.json, 19 modules, 16 groups): fast (<500ms), legal steps, matches ~28.63M optimum', () => {
+    const st = structuredClone(fx.snap);
+    const e = new eng.Engine(st.ssi.corp_id);
+    e.load(st);
+    const t0 = performance.now();
+    const p = am._plan(st, cat, e);
+    const ms = performance.now() - t0;
+    assert.ok(ms < 500, 'real snapshot took ' + ms.toFixed(1) + ' ms (expected < 500 ms)');
+    assert.ok(p.top >= 28000000, 'top value ' + p.top + ' < 28000000');
+    play(st, p);
+  });
+
+  await F.t('Large corp stress (60 modules, 20 groups, mixed quirks & sides, achievements: []): finishes <600ms with legal steps', () => {
+    const st = structuredClone(fx.snap);
+    const baseDefs = Object.values(st.module_defs);
+    const cols = ['b', 'r', 'g', 'y'];
+    for (let i = 0; Object.keys(st.module_defs).length < 60; i++) {
+      const id = 100 + i, src = baseDefs[i % baseDefs.length];
+      let sides = '';
+      for (let s = 0; s < 6; s++) sides += cols[(i * 5 + s * 3) % 4];
+      st.module_defs[id] = { ...structuredClone(src), id, name: src.name + ' #' + i, ticks_bonus: (src.ticks_bonus || 0) - (i % 5), sides: i % 2 ? sides : undefined };
+    }
+    const activeGroups = Object.values(st.groups).filter((g) => g.count > 0 && !g.paused && g.recipe != null);
+    for (let i = 0; Object.keys(st.groups).length < 20; i++) {
+      const g = activeGroups[i % activeGroups.length];
+      st.groups[200 + i] = { ...structuredClone(g), name: g.name + ' extra ' + i, modules: {}, count: Math.max(1, Math.round(g.count * (0.5 + (i % 4) * 0.25))) };
+    }
+    st.achievements = [];
+    const e = new eng.Engine(st.ssi.corp_id);
+    e.load(st);
+    const t0 = performance.now();
+    const p = am._plan(st, cat, e);
+    const ms = performance.now() - t0;
+    assert.ok(ms < 600, '60-module stress took ' + ms.toFixed(1) + ' ms (expected < 600 ms)');
+    assert.ok(p.best >= p.cur, 'best ' + p.best + ' < cur ' + p.cur);
+    play(st, p);
+  });
+
+  await F.t('Loner quirk: two modules where one has Loner are placed non-adjacently so Loner stays active', () => {
+    const loner = OC(50, { quirks: [{ kind: 'Loner', pct: 40 }] });
+    const plain = OC(51);
+    const { st, e, p } = corp({ 1: grp(FELL, 50) }, [loner, plain]);
+    play(st, p);
+    const cells = Object.entries(p.target[1]);
+    assert.strictEqual(cells.length, 2);
+    const lonerCell = cells.find(([, id]) => id === 50)[0];
+    assert.strictEqual(rep(e, FELL.building, p.target[1]).strength[lonerCell], 140, 'Loner stayed at 140% strength: ' + JSON.stringify(p.target[1]));
+  });
+
   globalThis.autoModules?._unload(); globalThis.moduleWatch?._unload();
   F.unload();
   F.done();

@@ -10,7 +10,7 @@ export function createTimers() {
   }
   function runDue() {
     const now = Date.now();
-    for (const d of due) if (now >= d.at) { try { d.fn(); } catch (e) { console.error('[idleCore]', e); } }
+    for (const d of [...due]) if (due.has(d) && now >= d.at) { try { d.fn(); } catch (e) { console.error('[idleCore]', e); } }
   }
   const sleep = (ms) => new Promise((r) => after(ms, r));
   // setInterval with the same rescue; returns a stop function.

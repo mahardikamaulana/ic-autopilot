@@ -11,7 +11,7 @@ export function createAutoModules(core, mwArg) {
   if (W.autoModules?._unload) W.autoModules._unload();
   const { modId, usedCells, fleetCells, freeModules } = core.modules;
   const h = core.h;
-  const CELLS = ['0,-1', '1,-1', '-1,0', '1,0', '-1,1', '0,1'];
+  const CELLS = ['0,-1', '1,-1', '1,0', '0,1', '-1,1', '-1,0'];
   const HEX_EDGES = [
     ['0,-1', 0, '1,-1', 3],
     ['1,-1', 5, '1,0', 2],
@@ -72,9 +72,13 @@ export function createAutoModules(core, mwArg) {
       const sideCands = pool.filter((id) => sidesOf(id) != null);
       if (sideCands.length >= 6) {
         const edgesOk = (placed) => HEX_EDGES.every(([a, sa, b, sb]) => !(a in placed && b in placed) || sidesOf(placed[a])[sa] === sidesOf(placed[b])[sb]);
+        const triedFixed = new Set();
         for (const g of groups) {
           if (g.fleet || g.lab || g.open.length + Object.keys(g.fixed).length !== 6) continue;
           if (Object.values(g.fixed).some((id) => !sidesOf(id)) || !edgesOk(g.fixed)) continue;
+          const fKey = Object.entries(g.fixed).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([c, id]) => c + ':' + sidesOf(id)).join('|');
+          if (triedFixed.has(fKey)) continue;
+          triedFixed.add(fKey);
           const placed = { ...g.fixed }, used = new Set(Object.values(g.fixed));
           let visits = 0, solved = null;
           const dfs = (idx) => {
@@ -96,7 +100,10 @@ export function createAutoModules(core, mwArg) {
     return null;
   }
 
-  function plan(st, catalog, engine, { margin = cfg.margin, fleet = conf.fleet, achievements = conf.achievements, tuneResonator = conf.tuneResonator } = {}) {
+  /** @returns {Generator<void, any, void>} */
+  function* planGen(st, catalog, engine, { margin = cfg.margin, fleet = conf.fleet, achievements = conf.achievements, tuneResonator = conf.tuneResonator, budgetMs = 200 } = {}) {
+    const clock = () => globalThis.performance?.now?.() ?? Date.now();
+    const tStart = clock();
     const items = new Map((catalog.items ?? []).map((i) => [i.id, i.base_value ?? 0]));
     const recipes = new Map((catalog.recipes ?? []).map((r) => [r.id, r]));
     const bName = new Map((catalog.buildings ?? []).map((b) => [b.id, b.name]));
@@ -104,9 +111,17 @@ export function createAutoModules(core, mwArg) {
     const def = (id) => defs[id] ?? defs[String(id)] ?? null;
     const memo = new Map();
     const report = (b, layout) => {
-      const k = b + JSON.stringify(layout);
-      if (!memo.has(k)) memo.set(k, JSON.parse(engine.moduleReport(b, JSON.stringify(layout))));
-      return memo.get(k);
+      let k = String(b);
+      for (let i = 0; i < 6; i++) {
+        const id = layout[CELLS[i]];
+        if (id != null) k += '|' + i + ':' + id;
+      }
+      let r = memo.get(k);
+      if (!r) {
+        r = JSON.parse(engine.moduleReport(b, JSON.stringify(layout)));
+        memo.set(k, r);
+      }
+      return r;
     };
     const bOf = new Map((catalog.buildings ?? []).map((b) => [b.id, b]));
     const isLab = (g) => bName.get(g.building) === 'Manufacturing Lab';
@@ -172,12 +187,30 @@ export function createAutoModules(core, mwArg) {
       return { u, m, v: u + TIE * m };
     };
 
+    const cornerCell = new Map(), hasDirSides = new Map(), hasAdj = new Map();
+    const noteTrait = (id, d) => {
+      if (id == null || hasAdj.has(id)) return;
+      const ct = (d?.quirks ?? []).find((q) => q?.kind === 'CornerTuned');
+      if (ct?.cell) cornerCell.set(id, ct.cell);
+      const ds = typeof d?.sides === 'string' && d.sides.length === 6 && !/^(.)\1{5}$/.test(d.sides);
+      hasDirSides.set(id, ds);
+      const adj = !!ct || ds || (d?.neighbor_pct ?? 0) !== 0 || d?.kind === 133
+        || (typeof d?.sides === 'string' && d.sides.length === 6)
+        || (d?.quirks ?? []).some((q) => q?.kind === 'Twinned' || q?.kind === 'Discordant' || q?.kind === 'Loner');
+      hasAdj.set(id, adj);
+    };
+    for (const d of Object.values(defs)) if (d?.id != null) noteTrait(d.id, d);
+
     const groups = [];
     for (const [id, g] of Object.entries(st.groups ?? {})) {
       const rc = g.recipe != null ? st.recipes?.[String(g.recipe)] ?? recipes.get(g.recipe) : null;
       if (!(g.count > 0) || g.paused || (!rc && !isLab(g))) continue;
       const fixed = {}, cur = {};
-      for (const [cell, m] of usedCells(g)) { const d = def(modId(m)); (d && movable(d) ? cur : fixed)[cell] = modId(m); }
+      for (const [cell, m] of usedCells(g)) {
+        const mid = modId(m), d = def(mid);
+        noteTrait(mid, d);
+        (d && movable(d) ? cur : fixed)[cell] = mid;
+      }
       const x = { id: Number(id), name: g.name || bName.get(g.building) || 'group', building: g.building, count: g.count, rc, lab: !rc, rate: st.layouts?.[String(g.recipe)]?.fx?.rate ?? 1, fixed, cur, open: CELLS.filter((c) => !(c in fixed)) };
       if (x.lab) x.bonus = labsOwned + Object.entries(st.groups ?? {}).filter(([k, o]) => k !== id && isLab(o)).reduce((a, [, o]) => a + sumQ(curMods(o), 'Insightful'), 0);
       x.base = value(x, fixed);
@@ -192,6 +225,7 @@ export function createAutoModules(core, mwArg) {
       const fixed = {}, cur = {};
       for (const [slot, id] of fleetCells(st)) {
         const d = def(id);
+        noteTrait(id, d);
         (d && movable(d) && FLEET_KINDS.has(d.kind) ? cur : fixed)[slot] = id;
       }
       const fg = { id: 'fleet', fleet: true, name: 'Fleet', fixed, cur, open: FLEET_CELLS.filter((c) => !(c in fixed)) };
@@ -203,77 +237,256 @@ export function createAutoModules(core, mwArg) {
 
     const val = (g, layout) => value(g, layout).v - g.base.v;
     const parts = (g, layout) => { const x = value(g, layout); return { u: x.u - g.base.u, m: x.m - g.base.m }; };
-    const bestMemo = new Map();
-    function best(g, ids) {
-      const key = g.id + ':' + [...ids].sort((a, b) => a - b).join(',');
-      if (bestMemo.has(key)) return bestMemo.get(key);
-      if (g.fleet) {
-        if (ids.length > g.open.length || ids.some((m) => !FLEET_KINDS.has(def(m)?.kind))) {
-          const r = { v: -Infinity, cells: {} };
-          bestMemo.set(key, r);
-          return r;
-        }
-        const cells = {}, keep = new Set();
-        for (const [slot, m] of Object.entries(g.cur)) if (ids.includes(m)) { cells[slot] = m; keep.add(m); }
-        let idx = 0;
-        for (const m of ids) if (!keep.has(m)) { while (idx < g.open.length && g.open[idx] in cells) idx++; if (idx < g.open.length) cells[g.open[idx++]] = m; }
-        const r = { v: val(g, { ...g.fixed, ...cells }), cells };
-        bestMemo.set(key, r);
-        return r;
+    const trait = (map, id) => map.get(id) ?? map.get(Number(id)) ?? false;
+    const cornerOf = (id) => cornerCell.get(id) ?? cornerCell.get(Number(id)) ?? null;
+    const anyAdj = (g, ids) => ids.some((m) => trait(hasAdj, m)) || Object.values(g.fixed).some((m) => trait(hasAdj, m));
+    const anyPos = (g, ids) => Object.keys(g.fixed).length > 0 || ids.some((m) => cornerOf(m) != null || trait(hasDirSides, m));
+
+    function placeSimple(g, ids) {
+      if (ids.length > g.open.length) return { v: -Infinity, cells: {} };
+      if (g.fleet && ids.some((m) => !FLEET_KINDS.has(def(m)?.kind))) return { v: -Infinity, cells: {} };
+      const cells = {}, keep = new Set();
+      for (const [c, m] of Object.entries(g.cur)) if (ids.includes(m)) { cells[c] = m; keep.add(m); }
+      let idx = 0;
+      for (const m of ids) if (!keep.has(m)) {
+        while (idx < g.open.length && g.open[idx] in cells) idx++;
+        if (idx < g.open.length) cells[g.open[idx++]] = m;
       }
-      let top = null;
-      const curCells = Object.fromEntries(Object.entries(g.cur).filter(([, m]) => ids.includes(m)));
-      if (Object.keys(curCells).length === ids.length) top = { v: val(g, { ...g.fixed, ...curCells }), cells: curCells };
-      const pick = (i, used, cells) => {
-        if (i === ids.length) { const v = val(g, { ...g.fixed, ...cells }); if (!top || v > top.v + 1e-9) top = { v, cells: { ...cells } }; return; }
-        for (const c of g.open) if (!used.has(c)) { used.add(c); cells[c] = ids[i]; pick(i + 1, used, cells); delete cells[c]; used.delete(c); }
-      };
-      if (ids.length <= g.open.length) pick(0, new Set(), {});
-      const r = top ?? { v: -Infinity, cells: {} };
-      bestMemo.set(key, r);
+      return { v: val(g, { ...g.fixed, ...cells }), cells };
+    }
+
+    const soloMemo = new Map();
+    function evalSolo(g, m) {
+      const k = g.id + ':' + m;
+      if (soloMemo.has(k)) return soloMemo.get(k);
+      let r;
+      if (g.fleet || g.lab) r = placeSimple(g, [m]);
+      else if (!g.open.length) r = { v: -Infinity, cells: {} };
+      else if (Object.keys(g.fixed).length === 0) {
+        const ct = cornerOf(m);
+        const cands = ct && g.open.includes(ct) ? [ct, g.open.find((c) => c !== ct)].filter(Boolean) : [g.open[0]];
+        let best = null;
+        for (const c of cands) {
+          const cells = { [c]: m }, v = val(g, cells);
+          if (!best || v > best.v + 1e-9) best = { v, cells };
+        }
+        r = best ?? { v: -Infinity, cells: {} };
+      } else {
+        let best = null;
+        for (const c of g.open) {
+          const cells = { [c]: m }, v = val(g, { ...g.fixed, ...cells });
+          if (!best || v > best.v + 1e-9) best = { v, cells };
+        }
+        r = best ?? { v: -Infinity, cells: {} };
+      }
+      soloMemo.set(k, r);
       return r;
     }
 
-    const on = new Map(pool.map((m) => [m, -1]));
-    const setOf = (gi) => [...on].filter(([, x]) => x === gi).map(([m]) => m);
-    const sv = (gi, ids) => (gi < 0 ? 0 : best(groups[gi], ids).v);
-    const solo = (m) => Math.max(0, ...groups.map((g) => best(g, [m]).v));
-    for (const m of [...pool].sort((a, b) => solo(b) - solo(a) || a - b)) {
-      let bi = -1, bd = 1e-9;
-      groups.forEach((g, gi) => { const s = setOf(gi); if (s.length >= g.open.length) return; const d = sv(gi, [...s, m]) - sv(gi, s); if (d > bd) { bd = d; bi = gi; } });
-      on.set(m, bi);
-    }
-    for (let round = 0; round < 200; round++) {
-      let bestD = 1e-6, apply = null;
-      for (const m of pool) {
-        const a = on.get(m), sa = setOf(a), sa2 = sa.filter((x) => x !== m), da = sv(a, sa2) - sv(a, sa);
-        for (let b = -1; b < groups.length; b++) {
-          if (b === a) continue;
-          const sb = setOf(b);
-          if (b >= 0 && sb.length < groups[b].open.length) { const d = da + sv(b, [...sb, m]) - sv(b, sb); if (d > bestD) { bestD = d; apply = [[m, b]]; } }
-          else if (b < 0) { if (da > bestD) { bestD = da; apply = [[m, -1]]; } }
-          for (const n of sb) {
-            if (n <= m && a !== -1 && b !== -1) continue;
-            const d = sv(a, [...sa2, n]) - sv(a, sa) + sv(b, [...sb.filter((x) => x !== n), m]) - sv(b, sb);
-            if (d > bestD) { bestD = d; apply = [[m, b], [n, a]]; }
-          }
+    function evalAdd(g, baseCells, m) {
+      const ks = Object.keys(baseCells);
+      if (ks.length >= g.open.length) return { v: -Infinity, cells: {} };
+      if (g.fleet || g.lab) return placeSimple(g, [...Object.values(baseCells), m]);
+      if (!ks.length) return evalSolo(g, m);
+      if (!anyAdj(g, [...Object.values(baseCells), m])) {
+        const c = g.open.find((x) => !(x in baseCells));
+        const cells = { ...baseCells, [c]: m };
+        return { v: val(g, { ...g.fixed, ...cells }), cells };
+      }
+      let best = null;
+      const empties = g.open.filter((c) => !(c in baseCells));
+      for (const c of empties) {
+        const cells = { ...baseCells, [c]: m }, v = val(g, { ...g.fixed, ...cells });
+        if (!best || v > best.v + 1e-9) best = { v, cells };
+      }
+      const ct = cornerOf(m);
+      if (ct && ct in baseCells && empties.length) {
+        const old = baseCells[ct];
+        for (const e of empties) {
+          const cells = { ...baseCells, [ct]: m, [e]: old }, v = val(g, { ...g.fixed, ...cells });
+          if (!best || v > best.v + 1e-9) best = { v, cells };
         }
       }
-      if (!apply) break;
-      for (const [m, gi] of apply) on.set(m, gi);
+      if (best && ks.length >= 2) {
+        const baseB = best.cells;
+        const mc = Object.keys(baseB).find((c) => baseB[c] === m);
+        for (const c of Object.keys(baseB)) {
+          if (c === mc) continue;
+          const cells = { ...baseB, [mc]: baseB[c], [c]: m }, v = val(g, { ...g.fixed, ...cells });
+          if (v > best.v + 1e-9) best = { v, cells };
+        }
+      }
+      return best ?? { v: -Infinity, cells: {} };
+    }
+
+    function evalRemove(g, baseCells, m) {
+      if (g.fleet || g.lab) {
+        const ids = Object.values(baseCells).filter((x) => x !== m);
+        return ids.length ? placeSimple(g, ids) : { v: 0, cells: {} };
+      }
+      const cells = { ...baseCells };
+      for (const c of Object.keys(cells)) if (cells[c] === m) { delete cells[c]; break; }
+      return Object.keys(cells).length ? { v: val(g, { ...g.fixed, ...cells }), cells } : { v: 0, cells: {} };
+    }
+
+    function evalReplace(g, baseCells, outM, inM) {
+      if (g.fleet || g.lab) return placeSimple(g, Object.values(baseCells).map((x) => (x === outM ? inM : x)));
+      const base = { ...baseCells };
+      let slot = null;
+      for (const c of Object.keys(base)) if (base[c] === outM) { slot = c; break; }
+      if (!slot) return { v: -Infinity, cells: {} };
+      base[slot] = inM;
+      let best = { v: val(g, { ...g.fixed, ...base }), cells: base };
+      if (!anyAdj(g, Object.values(base))) return best;
+      for (const c of g.open) {
+        if (c === slot) continue;
+        const cells = { ...base };
+        if (c in cells) { cells[slot] = cells[c]; cells[c] = inM; }
+        else { delete cells[slot]; cells[c] = inM; }
+        const v = val(g, { ...g.fixed, ...cells });
+        if (v > best.v + 1e-9) best = { v, cells };
+      }
+      return best;
+    }
+
+    function polish2opt(g, cur) {
+      const ids = Object.values(cur.cells);
+      if (ids.length < 2 || g.fleet || g.lab || !anyAdj(g, ids)) return cur;
+      for (let pass = 0; pass < 3; pass++) {
+        let improved = false;
+        for (let i = 0; i < g.open.length; i++) {
+          for (let j = i + 1; j < g.open.length; j++) {
+            const ci = g.open[i], cj = g.open[j];
+            if (!(ci in cur.cells) && !(cj in cur.cells)) continue;
+            const cells = { ...cur.cells }, ti = cells[ci], tj = cells[cj];
+            if (tj == null) delete cells[ci]; else cells[ci] = tj;
+            if (ti == null) delete cells[cj]; else cells[cj] = ti;
+            const v = val(g, { ...g.fixed, ...cells });
+            if (v > cur.v + 1e-9) { cur = { v, cells }; improved = true; }
+          }
+        }
+        if (!improved) break;
+      }
+      return cur;
+    }
+
+    function bestExact(g, ids, start, overBudget) {
+      if (!ids.length) return { v: 0, cells: {} };
+      let top = start ?? null;
+      const curCells = Object.fromEntries(Object.entries(g.cur).filter(([, m]) => ids.includes(m)));
+      if (Object.keys(curCells).length === ids.length) {
+        const cv = val(g, { ...g.fixed, ...curCells });
+        if (!top || cv >= top.v - 1e-9) top = { v: cv, cells: curCells };
+      }
+      if (g.fleet || g.lab || !anyAdj(g, ids)) {
+        const sim = placeSimple(g, ids);
+        return top && top.v >= sim.v - 1e-9 ? top : sim;
+      }
+      if (ids.length === 1) {
+        const sol = evalSolo(g, ids[0]);
+        return top && top.v >= sol.v - 1e-9 ? top : sol;
+      }
+      if (overBudget) return polish2opt(g, top ?? placeSimple(g, ids));
+      const sym = g.open.length === 6 && !anyPos(g, ids);
+      const cells = {}, used = new Uint8Array(g.open.length);
+      const pick = (i) => {
+        if (i === ids.length) {
+          const v = val(g, { ...g.fixed, ...cells });
+          if (!top || v > top.v + 1e-9) top = { v, cells: { ...cells } };
+          return;
+        }
+        if (sym && i === 0) {
+          used[0] = 1; cells[g.open[0]] = ids[0];
+          pick(1);
+          delete cells[g.open[0]]; used[0] = 0;
+          return;
+        }
+        const maxJ = sym && i === 1 ? 4 : g.open.length;
+        for (let j = 0; j < maxJ; j++) {
+          if (used[j]) continue;
+          used[j] = 1; cells[g.open[j]] = ids[i];
+          pick(i + 1);
+          delete cells[g.open[j]]; used[j] = 0;
+        }
+      };
+      if (ids.length <= g.open.length) pick(0);
+      return top ?? { v: -Infinity, cells: {} };
+    }
+
+    const on = new Map(pool.map((m) => [m, -1]));
+    const lays = groups.map(() => ({})), gv = groups.map(() => 0), gc = groups.map(() => 0);
+    const setG = (gi, r) => {
+      const p = polish2opt(groups[gi], r);
+      lays[gi] = p.cells; gv[gi] = p.v; gc[gi] = Object.keys(p.cells).length;
+    };
+    const soloScore = new Map(pool.map((m) => [m, Math.max(0, ...groups.map((g) => evalSolo(g, m).v))]));
+    const orderedPool = [...pool].sort((a, b) => soloScore.get(b) - soloScore.get(a) || a - b);
+
+    for (const m of orderedPool) {
+      yield;
+      let bi = -1, bd = 1e-9, br = null;
+      for (let gi = 0; gi < groups.length; gi++) {
+        if (gc[gi] >= groups[gi].open.length) continue;
+        const r = evalAdd(groups[gi], lays[gi], m), d = r.v - gv[gi];
+        if (d > bd) { bd = d; bi = gi; br = r; }
+      }
+      if (bi >= 0) { on.set(m, bi); setG(bi, br); }
+    }
+
+    let dirty = new Set([...groups.keys(), -1]);
+    for (let pass = 0; pass < 30; pass++) {
+      const nextDirty = new Set();
+      for (const m of orderedPool) {
+        if (clock() - tStart > budgetMs) break;
+        yield;
+        const a = on.get(m);
+        const remA = a >= 0 ? evalRemove(groups[a], lays[a], m) : null;
+        const da = a >= 0 ? remA.v - gv[a] : 0;
+        let bestD = 1e-6, act = null;
+        if (a >= 0 && dirty.has(a) && da > bestD) { bestD = da; act = { k: 'r', a, remA }; }
+        for (let b = 0; b < groups.length; b++) {
+          if (b === a) continue;
+          if (!dirty.has(a) && !dirty.has(b)) continue;
+          if (gc[b] < groups[b].open.length) {
+            const addB = evalAdd(groups[b], lays[b], m), d = da + addB.v - gv[b];
+            if (d > bestD) { bestD = d; act = { k: 'm', a, b, remA, addB }; }
+          }
+          for (const n of Object.values(lays[b])) {
+            const repB = evalReplace(groups[b], lays[b], n, m), dB = repB.v - gv[b];
+            if (a < 0) {
+              if (dB > bestD) { bestD = dB; act = { k: 'sf', b, m, n, repB }; }
+            } else {
+              const repA = evalReplace(groups[a], lays[a], m, n), d = repA.v - gv[a] + dB;
+              if (d > bestD) { bestD = d; act = { k: 's', a, b, m, n, repA, repB }; }
+            }
+          }
+        }
+        if (act) {
+          nextDirty.add(a);
+          if (act.k === 'r') { on.set(m, -1); setG(a, act.remA); nextDirty.add(-1); }
+          else if (act.k === 'm') { if (a >= 0) setG(a, act.remA); on.set(m, act.b); setG(act.b, act.addB); nextDirty.add(act.b); }
+          else if (act.k === 'sf') { on.set(m, act.b); on.set(act.n, -1); setG(act.b, act.repB); nextDirty.add(act.b); nextDirty.add(-1); }
+          else { on.set(m, act.b); on.set(act.n, a); setG(a, act.repA); setG(act.b, act.repB); nextDirty.add(act.b); }
+        }
+      }
+      dirty = nextDirty;
+      if (!dirty.size || clock() - tStart > budgetMs) break;
     }
 
     const bestCells = {}, rows = [];
     let cur = 0, top = 0, curM = 0, topM = 0;
-    groups.forEach((g, gi) => {
-      const s = setOf(gi), b = best(g, s), nowL = { ...g.fixed, ...g.cur }, now = val(g, nowL);
+    for (let gi = 0; gi < groups.length; gi++) {
+      yield;
+      const g = groups[gi], s = Object.values(lays[gi]);
+      const b = bestExact(g, s, { v: gv[gi], cells: lays[gi] }, clock() - tStart > budgetMs);
+      const nowL = { ...g.fixed, ...g.cur }, nowV = val(g, nowL);
       const sameSet = s.length === Object.keys(g.cur).length && s.every((m) => Object.values(g.cur).includes(m));
-      const cells = sameSet && b.v - now < margin * Math.abs(now) ? g.cur : b.cells;
+      const cells = sameSet && b.v - nowV < margin * Math.abs(nowV) ? g.cur : b.cells;
       const pn = parts(g, nowL), pb = cells === g.cur ? pn : parts(g, { ...g.fixed, ...cells });
       bestCells[g.id] = cells;
       rows.push({ group: g.id, name: g.name, now: pn.u, best: pb.u, nowM: pn.m, bestM: pb.m });
       cur += pn.u; top += pb.u; curM += pn.m; topM += pb.m;
-    });
+    }
     const achPlan = achievements && st.achievements != null ? achievementLayout(st, groups, pool, def) : null;
     const adopt = !!achPlan || (top - cur > 1e-6 && top - cur >= margin * Math.abs(cur)) || (top - cur > -1e-6 && topM - curM > 1e-6);
     const target = Object.fromEntries(groups.map((g) => [g.id, { ...g.fixed, ...(achPlan ? (g.id === achPlan.group.id ? achPlan.cells : g.cur) : adopt ? bestCells[g.id] : g.cur) }]));
@@ -291,7 +504,7 @@ export function createAutoModules(core, mwArg) {
       if (!a && !b) continue;
       const name = mw.name(def(m));
       const text = name + ': ' + (a ? locName(a) : 'free') + ' → ' + (b ? locName(b) : 'free');
-      const why = b ? gname(b.group) + ' ' + gain(b.group) : 'it costs ' + gname(a.group) + ' ' + usd(-best(groups.find((g) => g.id === a.group), [m]).v) + '/h';
+      const why = b ? gname(b.group) + ' ' + gain(b.group) : 'it costs ' + gname(a.group) + ' ' + usd(-evalSolo(groups.find((g) => g.id === a.group), m).v) + '/h';
       moves.push({ module: m, from: a, to: b, text, why });
     }
     /** @type {any[]} */
@@ -344,6 +557,29 @@ export function createAutoModules(core, mwArg) {
     return { target, moves, steps, cur, best: adopt ? top : cur, top, curM, topM, rows, adopt, drawsPct: drawsOut };
   }
 
+  function plan(st, catalog, engine, opts = {}) {
+    const gen = planGen(st, catalog, engine, { ...opts, budgetMs: opts.budgetMs ?? 200 });
+    for (;;) {
+      const res = gen.next();
+      if (res.done) return res.value;
+    }
+  }
+
+  async function planAsync(st, catalog, engine, opts = {}) {
+    const clock = () => globalThis.performance?.now?.() ?? Date.now();
+    const gen = planGen(st, catalog, engine, { ...opts, budgetMs: opts.budgetMs ?? 400 });
+    let sliceAt = clock();
+    for (;;) {
+      const res = gen.next();
+      if (res.done) return res.value;
+      if (clock() - sliceAt >= 16) {
+        await new Promise((r) => setTimeout(r, 0));
+        if (unloaded) return null;
+        sliceAt = clock();
+      }
+    }
+  }
+
   const isFleetStep = (s) => s.msg.type === 'RemoveFleetModule' || s.msg.type === 'InstallFleetModule';
   const isRemoveStep = (s) => s.msg.type === 'RemoveModule' || s.msg.type === 'RemoveFleetModule';
   const isTuneStep = (s) => s.msg.type === 'TuneModule';
@@ -385,7 +621,7 @@ export function createAutoModules(core, mwArg) {
     if (busy || unloaded) return;
     busy = true;
     try {
-      const r = read(true);
+      let r = read(true);
       if (!r) { info.note = 'Waiting for the game'; return; }
       if (typeof r.engine?.moduleReport !== 'function') { info.note = 'The game engine is not readable: nothing to score modules with'; return; }
       if (job && !conf.on && !midMove()) job = null;
@@ -393,13 +629,23 @@ export function createAutoModules(core, mwArg) {
         if (!conf.on) { info.note = 'Off'; info.moves = []; return; }
         const sig = sigOf(r.st);
         if (sig === lastSig && now - lastAt < cfg.replanMs) return;
-        lastSig = sig; lastAt = now;
-        const p = plan(r.st, r.catalog, r.engine);
+        if (HAS_DOM) {
+          await new Promise((res) => setTimeout(res, 0));
+          if (unloaded) return;
+          r = read(true);
+          if (!r) { info.note = 'Waiting for the game'; return; }
+          if (typeof r.engine?.moduleReport !== 'function') { info.note = 'The game engine is not readable: nothing to score modules with'; return; }
+        }
+        const p = await planAsync(r.st, r.catalog, r.engine);
+        if (unloaded || !p) return;
+        lastSig = sigOf(r.st); lastAt = Date.now();
         drawsMemo = p.drawsPct;
         Object.assign(info, { cur: p.cur, best: p.top, curM: p.curM, bestM: p.topM, moves: p.moves, note: p.moves.length ? '' : p.top > p.cur + 1e-6 ? 'Best layout adds under ' + cfg.margin * 100 + '%: left as it is' : 'Every module is where it adds the most' });
         if (!p.steps.length) return;
         job = { steps: p.steps, removed: new Set() };
         note('info', 'new layout: ' + usd(p.cur) + '/h → ' + usd(p.top) + '/h from modules, ' + p.moves.length + ' move' + (p.moves.length > 1 ? 's' : ''));
+        r = read(true);
+        if (!r || unloaded) return;
       }
       if (now < retryAt) { info.note = 'Retrying in ' + Math.ceil((retryAt - now) / 1000) + ' s'; return; }
       const s = job.steps[0];

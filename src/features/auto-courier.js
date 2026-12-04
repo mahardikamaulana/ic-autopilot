@@ -263,7 +263,7 @@ export function createAutoCourier(core) {
       uiSig = '';
     }
     if (box.previousElementSibling !== head) head.after(box);
-    const r = read(true);
+    const r = read();
     if (r && !conf.on) {
       const p = plan(r.st, r.catalog);
       info.tracks = p.tracks; info.haveFuel = p.haveFuel; info.reserveFuel = p.reserveFuel; info.next = p.action; info.note = p.note;

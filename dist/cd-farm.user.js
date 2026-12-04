@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         IC Autopilot: CD Farm
 // @namespace    idlecorp-toolkit
-// @version      3.1.1
+// @version      3.1.2
 // @author       XPARAD0X
 // @description  Construction Data by building and demolishing buildings; Auto picks the cheapest source itself.
 // @homepageURL  https://github.com/mahardikamaulana/ic-autopilot
@@ -95,8 +95,8 @@
     }
     function runDue() {
       const now = Date.now();
-      for (const d of due)
-        if (now >= d.at) {
+      for (const d of [...due])
+        if (due.has(d) && now >= d.at) {
           try {
             d.fn();
           } catch (e) {
@@ -4686,7 +4686,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
   }
 
   // src/entries/boot.js
-  var V = "3.1.1";
+  var V = "3.1.2";
   function boot(label, fn) {
     try {
       const core = getCore();
