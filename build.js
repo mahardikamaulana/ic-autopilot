@@ -1,4 +1,5 @@
-// Builds ic-autopilot.user.js from src/index.js (ESM bundled cleanly via Bun.build) + src/header.js.
+// Builds ic-autopilot.user.js from src/index.js (ESM bundled cleanly via Bun.build) + src/header.js, and one
+// standalone userscript per part, dist/<part>.user.js, from src/entries/<part>.js (same @version, header from SPLIT).
 //
 //   bun build.js                          # write the userscript
 //   bun build.js --check                  # exit 1 if the userscript differs from what the sources build
@@ -21,6 +22,52 @@ const STAMP = path.join(SRC, '.built-sha');          // local only (git-ignored)
 const HEADER = 'header.js';
 
 const IGNORED_SRC = new Set(['header.js', 'types.d.ts', '.built-sha']);
+const DIST = path.join(__dirname, 'dist');
+const RAW = 'https://raw.githubusercontent.com/mahardikamaulana/ic-autopilot/main/';
+// One standalone userscript per src/entries/<part>.js. They share window.idleCore, so any mix of them (and the
+// combined ic-autopilot.user.js) can be installed together; a part loaded twice replaces its older copy.
+const SPLIT = {
+  'cd-farm': ['CD Farm', 'Construction Data by building and demolishing buildings; Auto picks the cheapest source itself.'],
+  lab: ['Lab runner', 'Keeps the Manufacturing Labs researching and claims finished results.'],
+  'auto-ship': ['Auto ship', 'An "Auto ship" button on every distributor bid in the Market table, selling by FillDeal.'],
+  'auto-withdraw': ['Auto withdraw', 'An Auto switch on each Exchange row of the Inventory page: withdraws goods whenever the courier is free.'],
+  'auto-transfer': ['Auto transfer', 'Keeps a region\'s stock topped up from another region over the courier.'],
+  'auto-utilities': ['Auto utilities', 'An Auto switch that keeps the power and water subscriptions at what the groups need.'],
+  'keep-online': ['Keep online', 'Keeps the game socket alive while the tab is hidden.'],
+  'module-watch': ['Module watch', 'Alerts when a Module Exchange listing matches a saved filter; never buys.'],
+  'auto-modules': ['Auto modules', 'Arranges the modules over the group sockets for the most value.'],
+  'auto-courier': ['Auto courier', 'Buys courier capacity and turnaround upgrades when their fuel pays back.'],
+  'auto-hq': ['Auto HQ', 'Buys Headquarters levels and picks HQ nodes along a preset path.'],
+  autopilot: ['Autopilot', 'Early-game Autopilot and Core plan (includes CD Farm, which it needs). Works best with Lab runner, Auto ship and Auto utilities installed too.'],
+};
+
+// The combined header with a part's name, description and update URLs, minus its trailing notes.
+function splitHeader(headerText, part) {
+  const [name, desc] = SPLIT[part];
+  const url = RAW + 'dist/' + part + '.user.js';
+  const set = (txt, key, val) => txt.replace(new RegExp('^(// @' + key + '\\s+).*$', 'm'), (_, k) => k + val);
+  let h = headerText.slice(0, headerText.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length);
+  h = set(h, 'name', 'IC Autopilot: ' + name);
+  h = set(h, 'description', desc);
+  h = set(h, 'updateURL', url);
+  h = set(h, 'downloadURL', url);
+  return h + '\n// Generated from src/entries/' + part + '.js by build.js. Shares window.idleCore with the other IC Autopilot scripts.\n';
+}
+
+async function bundle(entry, version) {
+  const res = await Bun.build({
+    entrypoints: [entry],
+    format: 'iife',
+    target: 'browser',
+    minify: false,
+    define: { __IC_VERSION__: JSON.stringify(version) },
+  });
+  if (!res.success) {
+    for (const log of res.logs) console.error(log);
+    process.exit(1);
+  }
+  return '\n' + (await res.outputs[0].text()).trimEnd() + '\n';
+}
 const transpiler = new Bun.Transpiler({ loader: 'js' });
 
 function walkFiles(dir) {
@@ -74,27 +121,24 @@ async function main() {
   }
 
   const headerText = fs.readFileSync(path.join(SRC, HEADER), 'utf8');
+  const version = headerText.match(/^\/\/ @version\s+(\S+)/m)[1];
+  const parts = fs.readdirSync(path.join(SRC, 'entries')).filter((f) => f.endsWith('.js') && f !== 'boot.js').map((f) => f.replace(/\.js$/, ''));
+  const noHeader = parts.filter((p) => !SPLIT[p]);
+  if (noHeader.length) { console.error('src/entries without a SPLIT header in build.js: ' + noHeader.join(', ')); process.exit(1); }
+  const split = {};
+  for (const p of parts) split[p] = splitHeader(headerText, p) + (await bundle(path.join(SRC, 'entries', p + '.js'), version));
+  const splitStale = parts.filter((p) => { const f = path.join(DIST, p + '.user.js'); return !fs.existsSync(f) || fs.readFileSync(f, 'utf8') !== split[p]; });
   let esmText = '';
   const entrySource = fs.readFileSync(path.join(SRC, 'index.js'), 'utf8');
   if (esmFiles.size > 1 || /\S/.test(entrySource.replace(/\/\/.*$/gm, ''))) {
-    const res = await Bun.build({
-      entrypoints: [path.join(SRC, 'index.js')],
-      format: 'iife',
-      target: 'browser',
-      minify: false,
-    });
-    if (!res.success) {
-      for (const log of res.logs) console.error(log);
-      process.exit(1);
-    }
-    esmText = '\n' + (await res.outputs[0].text()).trimEnd() + '\n';
+    esmText = await bundle(path.join(SRC, 'index.js'), version);
   }
   const built = headerText + esmText;
   const have = fs.existsSync(OUT) ? fs.readFileSync(OUT, 'utf8') : null;
 
   if (args.includes('--check')) {
-    if (have === built) { console.log('ic-autopilot.user.js is up to date with src'); process.exit(0); }
-    console.error('ic-autopilot.user.js differs from what src builds (run bun build.js)');
+    if (have === built && !splitStale.length) { console.log('ic-autopilot.user.js and dist/ are up to date with src'); process.exit(0); }
+    console.error((have === built ? '' : 'ic-autopilot.user.js ') + splitStale.map((p) => 'dist/' + p + '.user.js ').join('') + 'differ from what src builds (run bun build.js)');
     process.exit(1);
   }
   if (have != null && have !== built && !args.includes('--force')) {
@@ -105,9 +149,11 @@ async function main() {
       process.exit(1);
     }
   }
+  fs.mkdirSync(DIST, { recursive: true });
+  for (const p of parts) fs.writeFileSync(path.join(DIST, p + '.user.js'), split[p]);
   fs.writeFileSync(OUT, built);
   fs.writeFileSync(STAMP, sha(built) + '\n');
-  console.log('built ' + path.relative(process.cwd(), OUT) + ' (' + built.split('\n').length + ' lines) from ' + esmFiles.size + ' ESM modules');
+  console.log('built ' + path.relative(process.cwd(), OUT) + ' (' + built.split('\n').length + ' lines) from ' + esmFiles.size + ' ESM modules, and ' + parts.length + ' scripts in dist/');
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

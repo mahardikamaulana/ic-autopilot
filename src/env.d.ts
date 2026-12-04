@@ -3,6 +3,8 @@ declare module '*.css' {
   export default css;
 }
 
+declare const __IC_VERSION__: string;
+
 interface Window {
   idleCore?: import('./types.js').CoreAPI;
   cdFarm?: any;

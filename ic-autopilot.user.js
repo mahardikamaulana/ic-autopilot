@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         IC Autopilot
 // @namespace    idlecorp-toolkit
-// @version      3.1.0
+// @version      3.1.1
 // @author       XPARAD0X
 // @description  Early-game Autopilot, CD Farm (Construction Data by building and demolishing buildings; Auto picks the cheapest source itself), Lab runner (keeps the Manufacturing Labs researching), Auto ship (an "Auto ship" button on every distributor bid), Auto utilities (an "Auto" switch that keeps the power and water subscriptions at what the groups need), Core plan, Keep online (keeps the socket alive while the tab is hidden), Module watch (alerts when a listed module matches a saved filter; never buys) and Auto modules (arranges the modules over the group sockets for the most value) for IdleCorp, each with a panel, menu or switch in the game UI. Everything runs live by default.
 // @homepageURL  https://github.com/mahardikamaulana/ic-autopilot
@@ -4606,6 +4606,9 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       addEventListener("pagehide", ledger.flushLedger);
     const core = {
       version: 1,
+      get unloaded() {
+        return state.unloaded;
+      },
       walk,
       sleep: timers.sleep,
       every: timers.every,
@@ -4687,6 +4690,35 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     };
     W.idleCore = core;
     return core;
+  }
+  var coreError = null;
+  function getCore() {
+    const W = typeof window !== "undefined" ? window : globalThis;
+    if (W.idleCore && !W.idleCore.unloaded)
+      return W.idleCore;
+    if (coreError)
+      throw coreError;
+    try {
+      return createCore();
+    } catch (e) {
+      coreError = e;
+      throw e;
+    }
+  }
+
+  // src/entries/boot.js
+  var V = "3.1.1";
+  function boot(label, fn) {
+    try {
+      const core = getCore();
+      core.build ??= V;
+      if (V && core.build !== V)
+        console.warn(`[IdleCorp] ${label} ${V} runs on a core from ${core.build}: update all IC scripts`);
+      return fn(core);
+    } catch (e) {
+      console.error(`[IdleCorp] ${label} failed to load:`, e);
+      return null;
+    }
   }
 
   // src/features/cd-farm/state.js
@@ -6663,6 +6695,9 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     return W.cdFarm;
   }
 
+  // src/entries/cd-farm.js
+  boot("CD Farm", createCdFarm);
+
   // src/features/lab/decide.js
   var LAB = 14;
   var MD = 25;
@@ -7677,6 +7712,9 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     return W.labRunner;
   }
 
+  // src/entries/lab.js
+  boot("Lab runner", createLabRunner);
+
   // src/features/autosell/jobs.js
   var MAX_FAILS2 = 5;
   function createAutoSellJobs({ core, store, getRenderAll, onMoveJob }) {
@@ -8395,6 +8433,9 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     return W.autoSell;
   }
 
+  // src/entries/auto-ship.js
+  boot("Auto ship", createAutoSell);
+
   // src/features/autowithdraw.js
   function createAutoWithdraw(core) {
     const W = typeof window !== "undefined" ? window : globalThis;
@@ -8773,6 +8814,9 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       })();
     return W.autoWithdraw;
   }
+
+  // src/entries/auto-withdraw.js
+  boot("Auto withdraw", createAutoWithdraw);
 
   // src/features/autotransfer/jobs.js
   var MAX_FAILS3 = 5;
@@ -9652,6 +9696,9 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     return W.autoTransfer;
   }
 
+  // src/entries/auto-transfer.js
+  boot("Auto transfer", createAutoTransfer);
+
   // src/features/utilities.js
   function createAutoUtil(core) {
     const W = typeof window !== "undefined" ? window : globalThis;
@@ -10152,6 +10199,9 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     return W.autoUtil;
   }
 
+  // src/entries/auto-utilities.js
+  boot("Auto utilities", createAutoUtil);
+
   // src/features/keep-online.js
   function createKeepOnline(core) {
     const W = typeof window !== "undefined" ? window : globalThis;
@@ -10213,6 +10263,9 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     console.log("[keepOnline] ready: always on (the game sees the tab as visible). keepOnline.status()");
     return W.keepOnline;
   }
+
+  // src/entries/keep-online.js
+  boot("keep-online", createKeepOnline);
 
   // src/features/module-watch.js
   var own = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key) ? obj[key] : undefined;
@@ -10649,12 +10702,15 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     return W.moduleWatch;
   }
 
+  // src/entries/module-watch.js
+  boot("module watch", createModuleWatch);
+
   // src/features/auto-modules.js
   function createAutoModules(core, mwArg) {
     const W = typeof window !== "undefined" ? window : globalThis;
     if (!core)
       throw new Error("the shared core did not load");
-    const mw = mwArg ?? W.moduleWatch;
+    const mw = mwArg ?? W.moduleWatch ?? { kinds: KINDS, name: moduleName };
     if (!mw?.kinds)
       throw new Error("module watch did not load");
     const HAS_DOM = typeof document !== "undefined" && !!document.body;
@@ -11411,6 +11467,9 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     return W.autoModules;
   }
 
+  // src/entries/auto-modules.js
+  boot("Auto modules", createAutoModules);
+
   // src/features/auto-courier.js
   function createAutoCourier(core) {
     const W = typeof window !== "undefined" ? window : globalThis;
@@ -11808,6 +11867,9 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       })();
     return W.autoCourier;
   }
+
+  // src/entries/auto-courier.js
+  boot("Auto courier", createAutoCourier);
 
   // src/features/auto-hq.js
   var HQ_PRESETS = Object.freeze({
@@ -12226,6 +12288,9 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       })();
     return W.autoHq;
   }
+
+  // src/entries/auto-hq.js
+  boot("Auto HQ", createAutoHq);
 
   // src/core-plan/names.js
   var REGION = 0;
@@ -21748,35 +21813,12 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     return api;
   }
 
-  // src/index.js
-  var core = null;
-  try {
-    core = createCore();
-  } catch (e) {
-    console.error("[IdleCorp] shared core failed to load:", e);
-  }
-  var boot = (label, fn) => {
-    try {
-      return fn();
-    } catch (e) {
-      console.error(`[IdleCorp] ${label} failed to load:`, e);
-      return null;
-    }
-  };
-  boot("CD Farm", () => createCdFarm(core));
-  boot("Lab runner", () => createLabRunner(core));
-  boot("Auto ship", () => createAutoSell(core));
-  boot("Auto withdraw", () => createAutoWithdraw(core));
-  boot("Auto transfer", () => createAutoTransfer(core));
-  boot("Auto utilities", () => createAutoUtil(core));
-  boot("keep-online", () => createKeepOnline(core));
-  var mw = boot("module watch", () => createModuleWatch(core));
-  boot("Auto modules", () => createAutoModules(core, mw));
-  boot("Auto courier", () => createAutoCourier(core));
-  boot("Auto HQ", () => createAutoHq(core));
-  var cp = boot("Core plan", () => createCorePlan(core));
-  for (const [name, reg] of Object.entries(DIRECTOR_BOOT)) {
-    boot(name, () => cp && reg(cp, core));
-  }
-  boot("Autopilot", () => createEarlyGame(core));
+  // src/entries/autopilot.js
+  var W = typeof window !== "undefined" ? window : globalThis;
+  if (!W.cdFarm)
+    boot("CD Farm", createCdFarm);
+  var cp = boot("Core plan", createCorePlan);
+  for (const [name, reg] of Object.entries(DIRECTOR_BOOT))
+    boot(name, (core) => cp && reg(cp, core));
+  boot("Autopilot", createEarlyGame);
 })();

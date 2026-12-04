@@ -1,8 +1,10 @@
 // ---- AUTO MODULES (window.autoModules) -------------------------------------
+import { KINDS, moduleName } from './module-watch.js';
+
 export function createAutoModules(core, mwArg) {
   const W = typeof window !== 'undefined' ? window : globalThis;
   if (!core) throw new Error('the shared core did not load');
-  const mw = mwArg ?? W.moduleWatch;
+  const mw = mwArg ?? W.moduleWatch ?? { kinds: KINDS, name: moduleName };   // standalone script: Module watch not installed
   if (!mw?.kinds) throw new Error('module watch did not load');
   const HAS_DOM = typeof document !== 'undefined' && !!document.body;
   const KEY = 'autoModules.v1', TAG = 'AM';

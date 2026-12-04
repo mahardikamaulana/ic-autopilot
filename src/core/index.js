@@ -56,6 +56,7 @@ export function createCore() {
 
   const core = {
     version: 1,
+    get unloaded() { return state.unloaded; },
     walk,
     sleep: timers.sleep,
     every: timers.every,
@@ -137,4 +138,14 @@ export function createCore() {
 
   W.idleCore = core;
   return core;
+}
+
+// Split userscripts share one core: reuse a live window.idleCore instead of re-creating it (that would drop every other
+// script's socket listener). A failed createCore is remembered so later scripts do not repeat its side effects.
+let coreError = null;
+export function getCore() {
+  const W = typeof window !== 'undefined' ? window : globalThis;
+  if (W.idleCore && !W.idleCore.unloaded) return W.idleCore;
+  if (coreError) throw coreError;
+  try { return createCore(); } catch (e) { coreError = e; throw e; }
 }

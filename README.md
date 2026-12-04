@@ -8,6 +8,27 @@ Userscript for [idlecorp.net](https://idlecorp.net/): an Autopilot that plays a 
 2. Open the raw file: <https://raw.githubusercontent.com/mahardikamaulana/ic-autopilot/main/ic-autopilot.user.js>. The manager offers to install it.
 3. That is all. The script's `@updateURL` / `@downloadURL` point at the same file, so the manager checks it on its own schedule (Tampermonkey: daily by default; use *Check for userscript updates* to force it) and installs it whenever `@version` is higher.
 
+### Or install only the parts you want
+
+Every part is also its own userscript in [`dist/`](dist/), each auto-updating from its own file (`https://raw.githubusercontent.com/mahardikamaulana/ic-autopilot/main/dist/<file>`):
+
+| Script | Part |
+|---|---|
+| `autopilot.user.js` | Autopilot + Core plan. Includes CD Farm, which it needs; works best with Lab runner, Auto ship and Auto utilities too |
+| `cd-farm.user.js` | CD Farm |
+| `lab.user.js` | Lab runner |
+| `auto-ship.user.js` | Auto ship |
+| `auto-withdraw.user.js` | Auto withdraw |
+| `auto-transfer.user.js` | Auto transfer |
+| `auto-utilities.user.js` | Auto utilities |
+| `keep-online.user.js` | Keep online |
+| `module-watch.user.js` | Module watch |
+| `auto-modules.user.js` | Auto modules |
+| `auto-courier.user.js` | Auto courier |
+| `auto-hq.user.js` | Auto HQ |
+
+They share one core (`window.idleCore`, created by whichever loads first), so any mix works, including next to the combined script: a part loaded twice replaces its older copy instead of running twice. All carry the same `@version`; keep them updated together (the console warns when one runs on a core from another version).
+
 If you ran an older copy of this toolkit (including the separate `cd-farm` and `early-game` scripts), remove it first, or both run side by side. The name and namespace are unchanged, so installing over an older "IC Autopilot" replaces it.
 
 ## Layout
@@ -15,8 +36,9 @@ If you ran an older copy of this toolkit (including the separate `cd-farm` and `
 | Path | What |
 |---|---|
 | `ic-autopilot.user.js` | **Built file, committed.** This is what auto-update downloads. Never edit it by hand. |
-| `src/` | ES modules: `header.js` (metadata, version), `index.js` (entry point), `core/` (shared runtime, `plans.js` presets, `hq.js` HQ & buff stacking, condition library, UI shell), `features/` (`cd-farm/`, `lab/`, `autosell/`, `autowithdraw.js`, `utilities.js`, `keep-online.js`, `module-watch.js`, `auto-modules.js`, `auto-courier.js`, `auto-hq.js`), `core-plan/` (plus `directors/`), `autopilot/`, `types.d.ts`, `env.d.ts` |
-| `build.js` | Bundles `src/index.js` + `src/header.js` with `Bun.build` into `ic-autopilot.user.js` |
+| `src/` | ES modules: `header.js` (metadata, version), `index.js` (combined entry: imports every `entries/*.js`), `entries/` (one entry per part, `boot.js` shares the core), `core/` (shared runtime, `plans.js` presets, `hq.js` HQ & buff stacking, condition library, UI shell), `features/` (`cd-farm/`, `lab/`, `autosell/`, `autowithdraw.js`, `utilities.js`, `keep-online.js`, `module-watch.js`, `auto-modules.js`, `auto-courier.js`, `auto-hq.js`), `core-plan/` (plus `directors/`), `autopilot/`, `types.d.ts`, `env.d.ts` |
+| `dist/` | **Built, committed.** One standalone userscript per part, from `src/entries/<part>.js` |
+| `build.js` | Bundles `src/index.js` + `src/header.js` with `Bun.build` into `ic-autopilot.user.js`, and each `src/entries/*.js` into `dist/` (their headers live in `SPLIT` in build.js) |
 | `test/` | Offline sim, headless tests, browser UI harness, saved game board used by them |
 
 ## Auto utilities
