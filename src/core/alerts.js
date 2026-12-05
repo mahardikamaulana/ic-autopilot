@@ -8,7 +8,13 @@ export function createAlerts({ hasDom, state, ledgerApi, realHidden, getUiShell 
     const want = badges.size ? '⚠ ' + [...badges.values()].join(', ') + ' · ' + base : base;
     if (document.title !== want) document.title = want;
   }
-  function setBadge(mod, text) { if (text) badges.set(mod, text); else badges.delete(mod); applyTitle(); }
+  let titleTimer = 0;
+  function syncTitleTimer() {
+    if (!hasDom || state.unloaded) return;
+    if (badges.size > 0 && !titleTimer) titleTimer = setInterval(applyTitle, 2000);
+    else if (badges.size === 0 && titleTimer) { clearInterval(titleTimer); titleTimer = 0; }
+  }
+  function setBadge(mod, text) { if (text) badges.set(mod, text); else badges.delete(mod); applyTitle(); syncTitleTimer(); }
   const notifyPerm = () => (typeof Notification === 'undefined' ? 'unsupported' : Notification.permission);
   async function askNotify() {
     if (typeof Notification === 'undefined') return 'unsupported';
@@ -46,9 +52,8 @@ export function createAlerts({ hasDom, state, ledgerApi, realHidden, getUiShell 
     arm(btn ? 7000 : 3500);
   }
 
-  const titleTimer = hasDom ? setInterval(applyTitle, 2000) : 0;
   function cleanup() {
-    clearInterval(titleTimer);
+    clearInterval(titleTimer); titleTimer = 0;
     if (hasDom) { toastBox?.remove(); toastBox = null; }
   }
 

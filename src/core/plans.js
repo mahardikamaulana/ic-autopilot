@@ -664,7 +664,14 @@ export const POWER_GRID = {
 export const PLAN_LIST = [XERAPHIRE, TRUCK_CHAIN, POWER_GRID];
 
 export function createPlans(W) {
-  const savedPlan = () => { try { return JSON.parse(W.localStorage?.getItem('earlyGame.v2') || '{}').cfg?.plan; } catch { return undefined; } };
+  let savedRaw = null, savedId = undefined;
+  const savedPlan = () => {
+    try {
+      const raw = W.localStorage?.getItem('earlyGame.v2') || '{}';
+      if (raw !== savedRaw) { savedRaw = raw; savedId = JSON.parse(raw).cfg?.plan; }
+      return savedId;
+    } catch { return undefined; }
+  };
   const plans = {
     list: () => PLAN_LIST.map((p) => ({ id: p.id, label: p.label, desc: p.desc })),
     has: (id) => PLAN_LIST.some((p) => p.id === id),

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         IC Autopilot: Auto HQ
 // @namespace    idlecorp-toolkit
-// @version      3.1.2
+// @version      3.1.3
 // @author       XPARAD0X
 // @description  Buys Headquarters levels and picks HQ nodes along a preset path.
 // @homepageURL  https://github.com/mahardikamaulana/ic-autopilot
@@ -80,8 +80,12 @@
   // src/core/timers.js
   function createTimers() {
     const due = new Set;
+    let nextAt = Infinity;
     function after(ms, fn) {
-      const d = { at: Date.now() + ms, fn: () => {
+      const at = Date.now() + ms;
+      if (at < nextAt)
+        nextAt = at;
+      const d = { at, fn: () => {
         clearTimeout(t);
         due.delete(d);
         fn();
@@ -94,9 +98,22 @@
       };
     }
     function runDue() {
+      if (!due.size)
+        return;
       const now = Date.now();
-      for (const d of [...due])
-        if (due.has(d) && now >= d.at) {
+      if (now < nextAt)
+        return;
+      const ready = [];
+      let minNext = Infinity;
+      for (const d of due) {
+        if (now >= d.at)
+          ready.push(d);
+        else if (d.at < minNext)
+          minNext = d.at;
+      }
+      nextAt = minNext;
+      for (const d of ready)
+        if (due.has(d)) {
           try {
             d.fn();
           } catch (e) {
@@ -122,6 +139,69 @@
     const WALK_TTL = 120;
     let walkOut = null, walkAt = 0;
     let lastContracts = null;
+    let containerKey = null, hintFibers = [], lastFullAt = 0, lastPath = "", hadEngine = false;
+    const reaches = (x, rootNode) => {
+      let cur = x, hops = 0;
+      while (cur && hops < 128) {
+        if (cur === rootNode)
+          return true;
+        cur = cur.return;
+        hops++;
+      }
+      return false;
+    };
+    const resolveHint = (f, rootNode) => reaches(f, rootNode) ? f : f?.alternate && reaches(f.alternate, rootNode) ? f.alternate : null;
+    function scanFiber(f, out) {
+      let hit = false;
+      let h = f.memoizedState, n = 0, hasWs = false, map = null;
+      while (h && n < 50) {
+        const v = h.memoizedState;
+        if (v && v.current instanceof WebSocket) {
+          out.ws = v.current;
+          hasWs = true;
+          hit = true;
+        }
+        if (v && v.current instanceof Map)
+          map = v.current;
+        if (v && typeof v === "object" && v.groups && v.stock && v.ssi) {
+          out.st = v;
+          hit = true;
+        }
+        if (Array.isArray(v) && v[0] && v[0].side) {
+          if (v[0].price !== undefined && v[0].poster === undefined) {
+            out.deals = v;
+            hit = true;
+          } else if (v[0].unit_price !== undefined && v[0].poster !== undefined) {
+            out.orders = v;
+            hit = true;
+          }
+        }
+        h = h.next;
+        n++;
+      }
+      if (hasWs && map) {
+        out.boardFilters = map;
+        hit = true;
+      }
+      const p = f.memoizedProps;
+      if (p && p.value?.setBoardFilter && p.value.deliveries && !out.board) {
+        out.board = p.value;
+        hit = true;
+      }
+      if (p && p.catalog?.techs && !out.catalog) {
+        out.catalog = p.catalog;
+        hit = true;
+      }
+      if (p && p.engine && typeof p.engine.evaluateLayout === "function" && !out.engine) {
+        out.engine = p.engine;
+        hit = true;
+      }
+      if (p && Array.isArray(p.contracts) && !out.contracts) {
+        out.contracts = p.contracts;
+        hit = true;
+      }
+      return hit;
+    }
     return function walk(fresh = false) {
       const now = Date.now();
       if (!fresh && walkOut && now - walkAt < WALK_TTL)
@@ -130,50 +210,60 @@
       if (!hasDom)
         return out;
       const root = document.getElementById("root");
-      const key = root && Object.keys(root).find((k) => k.startsWith("__reactContainer"));
-      if (!key)
+      if (!root)
         return out;
-      const seen = new Set, stack = [root[key]];
+      if (!containerKey || !(containerKey in root))
+        containerKey = Object.keys(root).find((k) => k.startsWith("__reactContainer")) || null;
+      if (!containerKey)
+        return out;
+      const rawRoot = root[containerKey];
+      const committedRoot = rawRoot?.stateNode?.current?.tag != null ? rawRoot.stateNode.current : rawRoot;
+      const isRealReact = !!(committedRoot && rawRoot?.stateNode?.current === committedRoot);
+      const curPath = typeof location !== "undefined" ? location.pathname ?? "" : "";
+      if (isRealReact && hintFibers.length && curPath === lastPath) {
+        const nextHints = [];
+        for (let i = 0;i < hintFibers.length; i++) {
+          const live = resolveHint(hintFibers[i], committedRoot);
+          if (live && scanFiber(live, out))
+            nextHints.push(live);
+        }
+        const all9 = out.ws && out.st && out.catalog && out.deals && out.orders && out.engine && out.contracts && out.boardFilters && out.board;
+        if (out.ws && out.st && out.catalog && (!hadEngine || out.engine) && (now - lastFullAt < 5000 || all9)) {
+          hintFibers = nextHints;
+          if (out.contracts)
+            lastContracts = out.contracts;
+          else
+            out.contracts = lastContracts;
+          walkOut = out;
+          walkAt = now;
+          if (out.ws?.readyState === 1)
+            onAttach(out.ws, out);
+          return out;
+        }
+        for (const k of Object.keys(out))
+          out[k] = null;
+      }
+      const seen = new Set, stack = [committedRoot], nextHints = [];
       while (stack.length) {
         const f = stack.pop();
         if (!f || seen.has(f))
           continue;
         seen.add(f);
-        let h = f.memoizedState, n = 0, hasWs = false, map = null;
-        while (h && n < 50) {
-          const v = h.memoizedState;
-          if (v && v.current instanceof WebSocket) {
-            out.ws = v.current;
-            hasWs = true;
-          }
-          if (v && v.current instanceof Map)
-            map = v.current;
-          if (v && typeof v === "object" && v.groups && v.stock && v.ssi)
-            out.st = v;
-          if (Array.isArray(v) && v[0] && v[0].side) {
-            if (v[0].price !== undefined && v[0].poster === undefined)
-              out.deals = v;
-            else if (v[0].unit_price !== undefined && v[0].poster !== undefined)
-              out.orders = v;
-          }
-          h = h.next;
-          n++;
-        }
-        if (hasWs && map)
-          out.boardFilters = map;
-        const p = f.memoizedProps;
-        if (p && p.value?.setBoardFilter && p.value.deliveries && !out.board)
-          out.board = p.value;
-        if (p && p.catalog?.techs && !out.catalog)
-          out.catalog = p.catalog;
-        if (p && p.engine && typeof p.engine.evaluateLayout === "function" && !out.engine)
-          out.engine = p.engine;
-        if (p && Array.isArray(p.contracts) && !out.contracts)
-          out.contracts = p.contracts;
+        if (scanFiber(f, out))
+          nextHints.push(f);
+        if (out.ws && out.st && out.catalog && out.deals && out.orders && out.engine && out.contracts && out.boardFilters && out.board)
+          break;
         if (f.child)
           stack.push(f.child);
         if (f.sibling)
           stack.push(f.sibling);
+      }
+      if (isRealReact) {
+        hintFibers = nextHints;
+        lastFullAt = now;
+        lastPath = curPath;
+        if (out.engine)
+          hadEngine = true;
       }
       if (out.contracts)
         lastContracts = out.contracts;
@@ -194,9 +284,10 @@
     const hrNow = () => globalThis.performance?.now?.() ?? Date.now();
     const wakers = new Set;
     const frameSubs = new Set;
-    const onFrame = (fn) => {
-      frameSubs.add(fn);
-      return () => frameSubs.delete(fn);
+    const onFrame = (fn, opts) => {
+      const sub = { fn, kinds: opts?.kinds ? new Set(opts.kinds) : null };
+      frameSubs.add(sub);
+      return () => frameSubs.delete(sub);
     };
     function seeTick(t) {
       if (typeof t === "number" && t > sock.tick) {
@@ -204,34 +295,58 @@
         sock.tickAt = Date.now();
       }
     }
+    function bumpMut(u) {
+      if (typeof u === "number" && u > sock.mutTick) {
+        sock.mutTick = u;
+        sock.muts++;
+        if (sock.sendAt && !sock.ackAt)
+          sock.ackAt = hrNow();
+        for (const w of [...wakers])
+          w();
+      }
+    }
+    function wantsDiff() {
+      for (const s of frameSubs)
+        if (!s.kinds || s.kinds.has("Diff"))
+          return true;
+      return false;
+    }
     function onMessage(e) {
       runDue();
-      if (typeof e.data !== "string")
+      const raw = e.data;
+      if (typeof raw !== "string")
         return;
       sock.textMsgs++;
+      if (raw.length >= 15 && !wantsDiff() && /^\s*\{\s*"kind"\s*:\s*"Diff"/.test(raw.slice(0, 64))) {
+        const tm = /"tick"\s*:\s*(\d+)/.exec(raw.slice(0, 256));
+        if (tm) {
+          sock.diffs++;
+          seeTick(Number(tm[1]));
+          if (raw.includes('"last_user_mutation_tick"')) {
+            const um = /"last_user_mutation_tick"\s*:\s*(\d+)/.exec(raw);
+            if (um)
+              bumpMut(Number(um[1]));
+          }
+          return;
+        }
+      }
       try {
-        const m = JSON.parse(e.data);
+        const m = JSON.parse(raw);
         seeTick(m.tick ?? m.diff?.tick);
         if (m.kind === "Diff")
           sock.diffs++;
         if (m.kind === "Snapshot")
           sock.resyncing = false;
         if (m.kind === "WorldEvents")
-          sock.worldEvents = { raw: e.data, at: Date.now() };
-        const u = m.diff?.ssi?.last_user_mutation_tick;
-        if (typeof u === "number" && u > sock.mutTick) {
-          sock.mutTick = u;
-          sock.muts++;
-          if (sock.sendAt && !sock.ackAt)
-            sock.ackAt = hrNow();
-          for (const w of [...wakers])
-            w();
-        }
+          sock.worldEvents = { raw, parsed: m, at: Date.now() };
+        bumpMut(m.diff?.ssi?.last_user_mutation_tick);
         if (m.kind === "Orders")
           Object.assign(sock.book, { at: Date.now(), pending: Math.max(0, sock.book.pending - 1), truncated: !!m.truncated });
-        for (const f of frameSubs) {
+        for (const s of frameSubs) {
+          if (s.kinds && !s.kinds.has(m.kind))
+            continue;
           try {
-            f(m);
+            s.fn(m);
           } catch (err) {
             console.error("[idleCore]", err);
           }
@@ -371,7 +486,18 @@
           }
         } else
           okSince = 0;
-        await sleep(tune.pollMs);
+        const rem = timeoutMs - (Date.now() - t0);
+        if (rem <= 0)
+          break;
+        if (sock.textMsgs > 0) {
+          const prevMuts = sock.muts;
+          const poll = tune.pollMs >= 100 ? 300 : tune.pollMs;
+          await sleepWake(Math.min(poll, rem));
+          if (sock.muts > prevMuts)
+            await sleep(0);
+        } else {
+          await sleep(Math.min(tune.pollMs, rem));
+        }
       }
       return null;
     }
@@ -454,12 +580,24 @@
       if (document.title !== want)
         document.title = want;
     }
+    let titleTimer = 0;
+    function syncTitleTimer() {
+      if (!hasDom || state.unloaded)
+        return;
+      if (badges.size > 0 && !titleTimer)
+        titleTimer = setInterval(applyTitle, 2000);
+      else if (badges.size === 0 && titleTimer) {
+        clearInterval(titleTimer);
+        titleTimer = 0;
+      }
+    }
     function setBadge(mod, text) {
       if (text)
         badges.set(mod, text);
       else
         badges.delete(mod);
       applyTitle();
+      syncTitleTimer();
     }
     const notifyPerm = () => typeof Notification === "undefined" ? "unsupported" : Notification.permission;
     async function askNotify() {
@@ -525,9 +663,9 @@
       }
       arm(btn ? 7000 : 3500);
     }
-    const titleTimer = hasDom ? setInterval(applyTitle, 2000) : 0;
     function cleanup() {
       clearInterval(titleTimer);
+      titleTimer = 0;
       if (hasDom) {
         toastBox?.remove();
         toastBox = null;
@@ -1020,10 +1158,22 @@
   }
   function createPowerHelpers({ walk, nowTick, W }) {
     const courierCU = (st = walk().st) => Math.min(50000, 1e4 + Math.max(0, Number(st?.courier_levels?.capacity) || 0) * 5000 + courierCargoBonus(st));
+    const priceMultMemo = new WeakMap;
     function powerPriceMult(engine = walk().engine, tick = nowTick()) {
+      if (!(tick > 0) || typeof engine?.worldEventAt !== "function")
+        return 1;
+      let tc = priceMultMemo.get(engine);
+      if (tc?.has(tick))
+        return tc.get(tick);
       try {
-        const ev = tick > 0 && typeof engine?.worldEventAt === "function" ? JSON.parse(engine.worldEventAt(tick)) : null;
-        return ev?.outage && Number.isFinite(ev.percent) ? Math.max(0, (100 + ev.percent) / 100) : 1;
+        const ev = JSON.parse(engine.worldEventAt(tick));
+        const v = ev?.outage && Number.isFinite(ev.percent) ? Math.max(0, (100 + ev.percent) / 100) : 1;
+        if (!tc)
+          priceMultMemo.set(engine, tc = new Map);
+        else if (tc.size >= 64)
+          tc.clear();
+        tc.set(tick, v);
+        return v;
       } catch {
         return 1;
       }
@@ -1054,8 +1204,15 @@
     function powerMeasure(util, region, st, catalog, tick, contracts, flows = [], ev = null, leadMin = 30) {
       const R = String(region);
       let ix = powerIdx.get(catalog);
-      if (!ix)
-        powerIdx.set(catalog, ix = { b: new Map(Object.values(catalog.buildings ?? {}).map((b) => [b.id, b])), r: new Map(Object.values(catalog.recipes ?? {}).map((r) => [r.id, r])) });
+      if (!ix) {
+        const b = new Map(Object.values(catalog.buildings ?? {}).map((x) => [x.id, x]));
+        const r = new Map(Object.values(catalog.recipes ?? {}).map((x) => [x.id, x]));
+        const storageBlds = [];
+        for (const x of b.values())
+          if (x.storage)
+            storageBlds.push(x);
+        powerIdx.set(catalog, ix = { b, r, storageBlds });
+      }
       const bOf = ix.b, rOf = ix.r;
       const have = st.subscriptions?.[R]?.[util] ?? 0;
       const groups = Object.values(st.groups ?? {}).filter((g) => (g.region ?? 0) === region);
@@ -1064,8 +1221,10 @@
       const diurnal = (p) => (tick % POWER_DAY + POWER_DAY) % POWER_DAY < POWER_DAYLIGHT ? p : Math.floor(p * POWER_NIGHT_PCT / 100);
       const hasWork = (g) => (g.work ?? []).some((w) => (w.runs ?? 1) > 0);
       let load = 0, gen = 0, base = 0;
+      const groupCounts = {};
       const dp = (g) => (W.autoModules?.drawsPct?.(g) ?? 100) / 100;
       for (const g of groups) {
+        groupCounts[g.building] = (groupCounts[g.building] ?? 0) + g.count;
         const work = g.work ?? [], bd = bOf.get(g.building), draw = (bd?.draws?.[util] ?? 0) * g.count * dp(g);
         if (bd?.baseload && !g.paused) {
           load += draw;
@@ -1081,10 +1240,10 @@
           gen += rc.diurnal ? diurnal(p) : p;
         }
       }
-      const owned = (id) => (st.building_pool?.[R]?.[id] ?? 0) + groups.filter((g) => g.building === id).reduce((a, g) => a + g.count, 0);
+      const pool = st.building_pool?.[R] ?? {};
       let dischargeCap = 0, chargeCap = 0, storeMax = 0;
-      for (const b of bOf.values()) {
-        const s = b.storage?.[util], n = s ? owned(b.id) : 0;
+      for (const b of ix.storageBlds) {
+        const s = b.storage[util], n = s ? (pool[b.id] ?? 0) + (groupCounts[b.id] ?? 0) : 0;
         if (n) {
           dischargeCap += (s.discharge_limit ?? 0) * n;
           chargeCap += (s.charge_limit ?? 0) * n;
@@ -2166,9 +2325,15 @@
   };
   var PLAN_LIST = [XERAPHIRE, TRUCK_CHAIN, POWER_GRID];
   function createPlans(W) {
+    let savedRaw = null, savedId = undefined;
     const savedPlan = () => {
       try {
-        return JSON.parse(W.localStorage?.getItem("earlyGame.v2") || "{}").cfg?.plan;
+        const raw = W.localStorage?.getItem("earlyGame.v2") || "{}";
+        if (raw !== savedRaw) {
+          savedRaw = raw;
+          savedId = JSON.parse(raw).cfg?.plan;
+        }
+        return savedId;
       } catch {
         return;
       }
@@ -2265,7 +2430,10 @@
     }
     return PRIORITY_PRESETS.balanced.map((r) => ({ ...r }));
   }
+  var catIdxCache = new WeakMap;
   function buildCatalogIndex(catalog) {
+    if (catalog && catIdxCache.has(catalog))
+      return catIdxCache.get(catalog);
     const byName = new Map;
     const byId = new Map;
     for (const it of catalog?.items ?? []) {
@@ -2275,7 +2443,10 @@
       if (typeof it.name === "string")
         byName.set(it.name.toLowerCase(), it.id);
     }
-    return { byName, byId };
+    const res = { byName, byId };
+    if (catalog)
+      catIdxCache.set(catalog, res);
+    return res;
   }
   function asEntry(x) {
     if (x && typeof x === "object" && "job" in x)
@@ -2533,11 +2704,11 @@
 .idc-panel{position:fixed;z-index:9999;display:flex;flex-direction:column;width:var(--idc-w,340px);max-width:calc(100vw - 32px);max-height:calc(100vh - 40px);overflow:auto;background:var(--surface,#151517);border:1px solid var(--border,rgba(255,255,255,.09));border-radius:12px;box-shadow:0 12px 32px rgba(0,0,0,.5);color:var(--ink,#ededee);font:inherit;font-variant-numeric:tabular-nums}
 .idc-panel.idc-docked{inset:0 0 0 auto;width:var(--idc-dock,360px);max-width:100vw;max-height:none;z-index:40;border-width:0 0 0 1px;border-radius:0;box-shadow:none;background:var(--page,#0d0d0f)}
 .idc-docked .idc-head{cursor:default}
-body:has(>.idc-docked:not(.idc-ghost)) .shell{padding-right:var(--idc-dock,360px)}
+body.idc-has-dock .shell{padding-right:var(--idc-dock,360px)}
 @media (max-width:700px){
 .idc-panel.idc-docked{inset:auto 0 var(--chrome-h,120px) 0;width:auto;max-height:calc(100dvh - var(--chrome-h,120px) - 3rem);z-index:41;border-width:1px 0 0;border-radius:12px 12px 0 0}
-body:has(>.idc-docked:not(.idc-ghost)) .shell{padding-right:0}
-body:has(.shell)>.idc-panel{--idc-bottom:calc(var(--chrome-h,120px) + 8px)}
+body.idc-has-dock .shell{padding-right:0}
+body.idc-has-shell>.idc-panel{--idc-bottom:calc(var(--chrome-h,120px) + 8px)}
 }
 .idc-panel:focus{outline:none}
 .idc-panel :focus-visible,.idc-chip:focus-visible,.idc-tab:focus-visible,.idc-toasts :focus-visible{outline:2px solid var(--idc-focus);outline-offset:1px}
@@ -2549,12 +2720,14 @@ body:has(.shell)>.idc-panel{--idc-bottom:calc(var(--chrome-h,120px) + 8px)}
 .idc-panel button.idc-ib:hover{background:rgba(255,255,255,.1);color:var(--ink,#ededee)}
 .idc-badge{padding:0 7px;border-radius:999px;font-size:11px;line-height:18px;background:var(--surface-2,#1d1d20);color:var(--ink-2,#b6b6ba)}
 .idc-badge.live{background:rgba(34,181,115,.14);color:var(--status-good,#22b573)}
-.idc-dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--muted,#808086)}
-.idc-dot.run{background:var(--status-good,#22b573);box-shadow:0 0 0 3px rgba(34,181,115,.18)}
+.idc-dot{position:relative;width:8px;height:8px;border-radius:50%;flex:none;background:var(--muted,#808086)}
+.idc-dot.run{background:var(--status-good,#22b573)}
+.idc-dot.run::after{content:"";position:absolute;inset:-3px;border-radius:50%;background:rgba(34,181,115,.22);pointer-events:none;transform:scale(1);opacity:.85}
 .idc-dot.wait{background:var(--status-warn,#f2a93b)}
 .idc-dot.err{background:var(--status-crit,#ef5b45)}
-@media (prefers-reduced-motion:no-preference){.idc-dot.run{animation:idc-pulse 2.4s ease-in-out infinite}}
-@keyframes idc-pulse{50%{box-shadow:0 0 0 5px rgba(34,181,115,.06)}}
+@media (prefers-reduced-motion:no-preference){.idc-dot.run::after{animation:idc-pulse 2.4s ease-in-out infinite}}
+html.idc-hidden .idc-dot.run::after{animation-play-state:paused}
+@keyframes idc-pulse{0%,100%{transform:scale(1);opacity:.85}50%{transform:scale(1.25);opacity:.3}}
 .idc-tabs{flex:none;display:flex;gap:0;padding:0 6px;border-bottom:1px solid var(--border,rgba(255,255,255,.09))}
 .idc-panel.min .idc-tabs,.idc-panel.min .idc-scroll,.idc-panel.min .idc-foot{display:none}
 .idc-panel button.idc-tabbtn{position:relative;display:inline-flex;align-items:center;gap:.4rem;height:auto;padding:.55rem .9rem;line-height:1.4;border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;color:var(--ink-2,#b6b6ba);font:inherit}
@@ -2660,12 +2833,12 @@ fieldset.idc-form:disabled .idc-field,fieldset.idc-form:disabled .idc-check,fiel
 .idc-tag{padding:0 5px;border-radius:4px;background:var(--surface-2,#1d1d20);font-size:10.5px;letter-spacing:.07em;color:var(--ink-2,#b6b6ba)}
 .idc-empty{padding:14px 6px;text-align:center;color:var(--idc-muted);font-size:12px}
 .idc-toasts{position:fixed;top:calc(var(--chrome-h,56px) + 12px);right:24px;z-index:2147483000;display:grid;gap:8px;justify-items:end;width:max-content;max-width:min(380px,calc(100vw - 32px));pointer-events:none}
-body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360px) + 24px)}
+body.idc-has-dock .idc-toasts{right:calc(var(--idc-dock,360px) + 24px)}
 .idc-toast{display:flex;align-items:center;gap:.6rem;pointer-events:auto;padding:.5rem .5rem .5rem .75rem;border-radius:8px;background:var(--surface-2,#1d1d20);color:var(--ink,#ededee);border:1px solid var(--border,rgba(255,255,255,.09));font-size:13px;line-height:1.4;box-shadow:0 12px 32px rgba(0,0,0,.5)}
 .idc-toast::before{content:"";flex:none;width:8px;height:8px;border-radius:50%;background:var(--accent,#5b8def)}
 .idc-toast.k-success::before{background:var(--status-good,#22b573)}
 .idc-toast.k-error::before{background:var(--status-crit,#ef5b45)}
-@media (max-width:700px){.idc-toasts,body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{top:auto;bottom:calc(var(--chrome-h,120px) + 12px);left:16px;right:16px;width:auto;max-width:none;justify-items:center}}
+@media (max-width:700px){.idc-toasts,body.idc-has-dock .idc-toasts{top:auto;bottom:calc(var(--chrome-h,120px) + 12px);left:16px;right:16px;width:auto;max-width:none;justify-items:center}}
 .idc-toast button{height:24px;padding:0 8px;font-size:12px}
 @media (prefers-reduced-motion:no-preference){.idc-toast{animation:idc-in .18s ease-out}@keyframes idc-in{from{opacity:0;transform:translateY(-6px)}}}
 @keyframes idc-panel-in{from{opacity:0;transform:translateY(10px) scale(.97)}}
@@ -2679,13 +2852,16 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
 .idc-pane{animation:idc-pane-in .22s cubic-bezier(.2,.8,.2,1)}
 .idc-chip,.idc-tab{transition:background-color .15s,border-color .15s,color .15s}
 .idc-panel button.idc-tabbtn{transition:color .15s,border-color .2s}
-.idc-dot{transition:background-color .25s,box-shadow .25s}
+.idc-dot{transition:background-color .25s}
 .idc-pill{transition:background-color .2s,color .2s}
 }
 `;
 
   // src/core/ui-shell.js
-  function createUiShell({ hasDom, state, ledgerApi }) {
+  function createUiShell({ hasDom, state, ledgerApi, realHidden }) {
+    const isHidden = () => hasDom ? !!(realHidden ? realHidden() : document.hidden) : false;
+    const visSubs = new Set;
+    let domDirty = false;
     const h = (tag, props = {}, ...kids) => {
       const el = document.createElement(tag);
       for (const [k, v] of Object.entries(props)) {
@@ -2701,21 +2877,32 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       el.append(...kids);
       return el;
     };
-    function makeDraggable(handle, getPanel, ui, place, saveUi) {
+    function makeDraggable(handle, getPanel, ui, place, saveUi, fixedHeight) {
       handle.addEventListener("pointerdown", (e) => {
         if (e.target.closest("button") || getPanel().classList.contains("idc-docked"))
           return;
         const r = getPanel().getBoundingClientRect();
         const dx = e.clientX - r.left, dy = e.clientY - r.top;
+        const cachedFixed = fixedHeight?.();
+        let raf = 0;
         handle.setPointerCapture(e.pointerId);
         const move = (ev) => {
           ui.x = ev.clientX - dx;
           ui.y = ev.clientY - dy;
-          place();
+          if (!raf)
+            raf = requestAnimationFrame(() => {
+              raf = 0;
+              place(cachedFixed);
+            });
         };
         const up = () => {
           handle.removeEventListener("pointermove", move);
           handle.removeEventListener("pointerup", up);
+          if (raf) {
+            cancelAnimationFrame(raf);
+            raf = 0;
+          }
+          place(cachedFixed);
           saveUi();
         };
         handle.addEventListener("pointermove", move);
@@ -2755,9 +2942,11 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     function setModified(el, modified, hint, onReset) {
       if (!el?._rst)
         return;
-      el._rst.hidden = !modified;
+      if (el._rst.hidden !== !modified)
+        el._rst.hidden = !modified;
       if (modified) {
-        el._rst.title = hint;
+        if (el._rst.title !== hint)
+          el._rst.title = hint;
         el._rst.onclick = () => {
           onReset();
           (el.querySelector("input, select") || el.querySelector('.idc-seg button[aria-checked="true"]'))?.focus();
@@ -2787,13 +2976,19 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
           }
         }
       });
-      return { el, btns, sync() {
-        opts.forEach((o, i) => {
-          const on = cur() === o.id;
-          btns[i].setAttribute("aria-checked", String(on));
-          btns[i].tabIndex = on ? 0 : -1;
-        });
-      } };
+      return {
+        el,
+        btns,
+        sync() {
+          opts.forEach((o, i) => {
+            const on = cur() === o.id, v = String(on), ti = on ? 0 : -1, b = btns[i];
+            if (b.getAttribute("aria-checked") !== v)
+              b.setAttribute("aria-checked", v);
+            if (b.tabIndex !== ti)
+              b.tabIndex = ti;
+          });
+        }
+      };
     }
     function confirmBtn(label, onConfirm, armed = "Click again to confirm") {
       let t = 0;
@@ -2831,24 +3026,36 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     const livePanels = new Set;
     const domSubs = new Set;
     let domObs = null, domQueued = false;
+    function flushDom() {
+      domQueued = false;
+      if (state.unloaded)
+        return;
+      if (isHidden()) {
+        domDirty = true;
+        return;
+      }
+      for (const f of [...domSubs]) {
+        try {
+          f();
+        } catch (e) {
+          console.error("[idleCore]", e);
+        }
+      }
+    }
+    function scheduleDom() {
+      if (isHidden()) {
+        domDirty = true;
+        return;
+      }
+      if (domQueued)
+        return;
+      domQueued = true;
+      requestAnimationFrame(flushDom);
+    }
     function onDom(fn) {
       domSubs.add(fn);
       if (!domObs) {
-        domObs = new MutationObserver(() => {
-          if (domQueued)
-            return;
-          domQueued = true;
-          requestAnimationFrame(() => {
-            domQueued = false;
-            for (const f of [...domSubs]) {
-              try {
-                f();
-              } catch (e) {
-                console.error("[idleCore]", e);
-              }
-            }
-          });
-        });
+        domObs = new MutationObserver(scheduleDom);
         domObs.observe(document.body, { childList: true, subtree: true });
       }
       return () => {
@@ -2859,6 +3066,96 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         }
       };
     }
+    function onVis() {
+      if (!hasDom || state.unloaded)
+        return;
+      const hidden = isHidden();
+      document.documentElement?.classList?.toggle?.("idc-hidden", hidden);
+      if (!hidden && domDirty && domSubs.size) {
+        domDirty = false;
+        scheduleDom();
+      }
+      for (const fn of [...visSubs]) {
+        try {
+          fn(hidden);
+        } catch (e) {
+          console.error("[idleCore]", e);
+        }
+      }
+    }
+    if (hasDom) {
+      document.addEventListener?.("visibilitychange", onVis);
+      document.documentElement?.classList?.toggle?.("idc-hidden", isHidden());
+    }
+    function onVisibility(fn) {
+      visSubs.add(fn);
+      return () => visSubs.delete(fn);
+    }
+    function uiLoop(fn, { activeMs = 1000, idleMs = 4000, isActive = () => false } = {}) {
+      let t = 0, stopped = false;
+      const sched = () => {
+        clearTimeout(t);
+        t = 0;
+        if (stopped || state.unloaded || isHidden())
+          return;
+        const ms = isActive() ? activeMs : idleMs;
+        if (ms > 0)
+          t = setTimeout(tick, ms);
+      };
+      const tick = () => {
+        t = 0;
+        if (stopped || state.unloaded || isHidden())
+          return;
+        try {
+          fn();
+        } catch (e) {
+          console.error("[idleCore]", e);
+        }
+        sched();
+      };
+      const unvis = hasDom ? onVisibility((hidden) => {
+        if (hidden) {
+          clearTimeout(t);
+          t = 0;
+        } else
+          tick();
+      }) : () => {};
+      const trigger = () => {
+        clearTimeout(t);
+        t = 0;
+        if (stopped || state.unloaded || isHidden())
+          return;
+        try {
+          fn();
+        } catch (e) {
+          console.error("[idleCore]", e);
+        }
+        sched();
+      };
+      const stop = () => {
+        stopped = true;
+        clearTimeout(t);
+        t = 0;
+        unvis();
+      };
+      sched();
+      return { trigger, stop };
+    }
+    function updateBodyClasses() {
+      if (!hasDom || !document.body?.classList)
+        return;
+      const hasShell = !!document.querySelector(".shell");
+      let hasDock = false;
+      for (const p of livePanels)
+        if (p.el.isConnected && p.el.classList.contains("idc-docked")) {
+          hasDock = true;
+          break;
+        }
+      if (document.body.classList.contains("idc-has-shell") !== hasShell)
+        document.body.classList.toggle("idc-has-shell", hasShell);
+      if (document.body.classList.contains("idc-has-dock") !== hasDock)
+        document.body.classList.toggle("idc-has-dock", hasDock);
+    }
     let dockOff = null;
     function watchDock() {
       dockOff ||= onDom(() => {
@@ -2866,6 +3163,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         for (const p of livePanels)
           if (!p.state.min && p.el.classList.contains("idc-docked") !== can)
             p.place();
+        updateBodyClasses();
       });
     }
     const motionOK = () => hasDom && matchMedia("(prefers-reduced-motion: no-preference)").matches;
@@ -2911,12 +3209,18 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
           o.onClose();
         }
       });
-      makeDraggable(head, () => el, st, place, save);
+      const fixedHeight = () => head.offsetHeight + (st.min ? 0 : tablist.offsetHeight + (o.foot?.offsetHeight || 0) + 96);
+      makeDraggable(head, () => el, st, place, save, fixedHeight);
       function raise() {
         for (const p of livePanels)
-          if (p !== api)
-            p.el.style.zIndex = p.el.classList.contains("idc-docked") ? "" : 9998;
-        el.style.zIndex = el.classList.contains("idc-docked") ? "" : 9999;
+          if (p !== api) {
+            const z = p.el.classList.contains("idc-docked") ? "" : "9998";
+            if (p.el.style.zIndex !== z)
+              p.el.style.zIndex = z;
+          }
+        const z = el.classList.contains("idc-docked") ? "" : "9999";
+        if (el.style.zIndex !== z)
+          el.style.zIndex = z;
       }
       function setTab(id) {
         if (!panes[id])
@@ -2924,10 +3228,13 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         st.tab = id;
         save();
         for (const k of order) {
-          const on = k === id;
-          tabBtns[k].setAttribute("aria-selected", String(on));
-          tabBtns[k].tabIndex = on ? 0 : -1;
-          panes[k].hidden = !on;
+          const on = k === id, v = String(on), ti = on ? 0 : -1;
+          if (tabBtns[k].getAttribute("aria-selected") !== v)
+            tabBtns[k].setAttribute("aria-selected", v);
+          if (tabBtns[k].tabIndex !== ti)
+            tabBtns[k].tabIndex = ti;
+          if (panes[k].hidden !== !on)
+            panes[k].hidden = !on;
         }
         o.onTab?.(id);
       }
@@ -2935,29 +3242,34 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         const from = !instant && el.isConnected && motionOK() ? el.offsetHeight : 0;
         st.min = !!v;
         save();
-        el.classList.toggle("min", st.min);
+        if (el.classList.contains("min") !== st.min)
+          el.classList.toggle("min", st.min);
         place();
         if (from && el.offsetHeight !== from)
           el.animate({ height: [from + "px", el.offsetHeight + "px"], overflow: ["hidden", "hidden"] }, { duration: 220, easing: EASE });
         if (!st.min)
           o.onTab?.(st.tab);
+        o.onMin?.(st.min);
       }
-      function place() {
+      function place(cachedFixed) {
         const dock = !st.min && !!document.querySelector(".shell");
-        el.classList.toggle("idc-docked", dock);
+        if (el.classList.contains("idc-docked") !== dock)
+          el.classList.toggle("idc-docked", dock);
         if (dock) {
           Object.assign(el.style, { left: "", right: "", top: "", bottom: "", maxHeight: "", zIndex: "" });
           for (const p of livePanels)
             if (p !== api && p.el.classList.contains("idc-docked"))
               p.setMin(true);
+          updateBodyClasses();
           return;
         }
+        updateBodyClasses();
         if (st.x == null) {
           const d = o.defaultPlace?.() || { right: 20 };
           Object.assign(el.style, { left: d.left != null ? d.left + "px" : "auto", right: d.right != null ? d.right + "px" : "auto", top: "auto", bottom: "var(--idc-bottom,20px)", maxHeight: "calc(100vh - 40px)" });
           return;
         }
-        const fixed = head.offsetHeight + (st.min ? 0 : tablist.offsetHeight + (o.foot?.offsetHeight || 0) + 96);
+        const fixed = cachedFixed ?? fixedHeight();
         const x = Math.min(Math.max(8, st.x), innerWidth - 80);
         const y = Math.max(8, Math.min(st.y, innerHeight - Math.max(40, fixed) - 8));
         Object.assign(el.style, { left: x + "px", top: y + "px", right: "auto", bottom: "auto", maxHeight: Math.max(160, innerHeight - y - 8) + "px" });
@@ -2974,6 +3286,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
             p.setMin(true);
         }
       }
+      const badgeCache = new Map;
       const api = {
         el,
         dot,
@@ -2991,6 +3304,10 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
           const b = tabBtns[id]?._badge;
           if (!b)
             return;
+          const key = (text || "") + "|" + !!warn;
+          if (badgeCache.get(id) === key)
+            return;
+          badgeCache.set(id, key);
           b.hidden = !text;
           b.title = text || "";
           b.classList.toggle("warn", warn);
@@ -3022,6 +3339,11 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
           const ghost = motionOK() && el.isConnected ? el.cloneNode(true) : null;
           el.remove();
           livePanels.delete(api);
+          updateBodyClasses();
+          if (!livePanels.size) {
+            dockOff?.();
+            dockOff = null;
+          }
           if (ghost)
             fadeOut(ghost);
           if (had)
@@ -3049,43 +3371,82 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     function createChrome(o) {
       let navEl = null, chipEl = null, pillEl = null, chipDot = null, chipText = null, observer = null, dead = false;
       const view = { pill: { text: "", tone: "", hidden: true }, chip: { text: o.label, tone: "", title: o.label }, open: false };
+      const painted = { pillCls: "", pillHidden: null, pillText: null, dotCls: "", chipText: null, chipTitle: null, open: null };
       const setText = (el, t) => {
         if (el.textContent !== t)
           el.textContent = t;
       };
       function paint() {
         if (pillEl) {
-          pillEl.hidden = view.pill.hidden;
-          pillEl.className = "idc-pill" + (view.pill.tone === "run" ? "" : " wait");
-          setText(pillEl, view.pill.text);
+          const cls = "idc-pill" + (view.pill.tone === "run" ? "" : " wait");
+          if (painted.pillHidden !== view.pill.hidden) {
+            pillEl.hidden = view.pill.hidden;
+            painted.pillHidden = view.pill.hidden;
+          }
+          if (painted.pillCls !== cls) {
+            pillEl.className = cls;
+            painted.pillCls = cls;
+          }
+          if (painted.pillText !== view.pill.text) {
+            setText(pillEl, view.pill.text);
+            painted.pillText = view.pill.text;
+          }
         }
         if (chipEl) {
-          chipDot.className = "idc-dot " + view.chip.tone;
-          setText(chipText, view.chip.text);
-          chipEl.title = view.chip.title;
+          const dotCls = "idc-dot " + view.chip.tone;
+          if (painted.dotCls !== dotCls) {
+            chipDot.className = dotCls;
+            painted.dotCls = dotCls;
+          }
+          if (painted.chipText !== view.chip.text) {
+            setText(chipText, view.chip.text);
+            painted.chipText = view.chip.text;
+          }
+          if (painted.chipTitle !== view.chip.title) {
+            chipEl.title = view.chip.title;
+            painted.chipTitle = view.chip.title;
+          }
         }
-        navEl?.setAttribute("aria-expanded", String(view.open));
-        chipEl?.setAttribute("aria-expanded", String(view.open));
+        const openStr = String(view.open);
+        if (painted.open !== openStr && (navEl || chipEl)) {
+          navEl?.setAttribute("aria-expanded", openStr);
+          chipEl?.setAttribute("aria-expanded", openStr);
+          painted.open = openStr;
+        }
       }
       function ensure() {
         if (state.unloaded || dead)
           return;
-        const nav = document.querySelector(".primary-navigation");
-        if (nav && (!navEl || !nav.contains(navEl))) {
-          pillEl = h("span", { class: "idc-pill", hidden: true });
-          navEl = h("button", { class: "page-tab idc-tab " + o.navClass, title: o.navTitle, onclick: () => o.onToggle() });
-          navEl.innerHTML = o.icon;
-          navEl.append(h("span", { class: "nav-text" }, o.label), pillEl);
-          (o.navInsert || ((n, e) => n.append(e)))(nav, navEl);
-          paint();
+        if (navEl?.isConnected && chipEl?.isConnected)
+          return;
+        if (!navEl?.isConnected) {
+          const nav = document.querySelector(".primary-navigation");
+          if (nav) {
+            pillEl = h("span", { class: "idc-pill", hidden: true });
+            navEl = h("button", { class: "page-tab idc-tab " + o.navClass, title: o.navTitle, onclick: () => o.onToggle() });
+            navEl.innerHTML = o.icon;
+            navEl.append(h("span", { class: "nav-text" }, o.label), pillEl);
+            (o.navInsert || ((n, e) => n.append(e)))(nav, navEl);
+            painted.pillCls = "";
+            painted.pillHidden = null;
+            painted.pillText = null;
+            painted.open = null;
+            paint();
+          }
         }
-        const tools = document.querySelector(".topbar-tools");
-        if (tools && (!chipEl || !tools.contains(chipEl))) {
-          chipDot = h("span", { class: "idc-dot" });
-          chipText = h("span");
-          chipEl = h("button", { class: "idc-chip " + o.chipClass, onclick: () => o.onToggle() }, chipDot, chipText);
-          (o.chipInsert || ((t, e) => t.append(e)))(tools, chipEl);
-          paint();
+        if (!chipEl?.isConnected) {
+          const tools = document.querySelector(".topbar-tools");
+          if (tools) {
+            chipDot = h("span", { class: "idc-dot" });
+            chipText = h("span");
+            chipEl = h("button", { class: "idc-chip " + o.chipClass, onclick: () => o.onToggle() }, chipDot, chipText);
+            (o.chipInsert || ((t, e) => t.append(e)))(tools, chipEl);
+            painted.dotCls = "";
+            painted.chipText = null;
+            painted.chipTitle = null;
+            painted.open = null;
+            paint();
+          }
         }
       }
       return {
@@ -3123,7 +3484,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     }
     function createLogView({ limit = 60, mod = null } = {}) {
       let filter = "all", seenAt = Date.now();
-      let lastSig = "";
+      let lastSig = "", unseenRev = -1, unseenSeenAt = -1, unseenCount = 0;
       const list = h("div", { class: "idc-led" });
       const FILTERS = [["all", "All"], ["actions", "Actions"], ["problems", "Problems"]];
       const chips = FILTERS.map(([id, label]) => h("button", { type: "button", "aria-pressed": String(id === filter), onclick: () => {
@@ -3139,7 +3500,11 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         if (sig === lastSig)
           return;
         lastSig = sig;
-        chips.forEach((b, i) => b.setAttribute("aria-pressed", String(FILTERS[i][0] === filter)));
+        chips.forEach((b, i) => {
+          const v = String(FILTERS[i][0] === filter);
+          if (b.getAttribute("aria-pressed") !== v)
+            b.setAttribute("aria-pressed", v);
+        });
         const all = ledgerApi.list().filter((e) => mine(e) && (filter === "all" || (filter === "actions" ? e.kind === "action" : bad(e))));
         const rows = all.slice(-limit).reverse().map((e) => h("div", { class: "idc-ll k-" + e.kind }, h("time", { title: new Date(e.t).toLocaleString() }, new Date(e.t).toLocaleTimeString()), h("span", { class: "idc-tag" }, e.mod), h("span", {}, e.text + money(e))));
         list.replaceChildren(...rows.length ? rows : [h("div", { class: "idc-empty" }, filter === "all" ? "Nothing logged yet." : "Nothing here.")]);
@@ -3147,23 +3512,36 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       return {
         el: h("div", { class: "idc-group" }, bar, list),
         render,
-        unseen: () => ledgerApi.list().filter((e) => mine(e) && e.t > seenAt && bad(e)).length,
+        unseen() {
+          const rev = ledgerApi.rev();
+          if (rev === unseenRev && seenAt === unseenSeenAt)
+            return unseenCount;
+          unseenRev = rev;
+          unseenSeenAt = seenAt;
+          unseenCount = ledgerApi.list().filter((e) => mine(e) && e.t > seenAt && bad(e)).length;
+          return unseenCount;
+        },
         markSeen() {
           seenAt = Date.now();
+          unseenSeenAt = -1;
         }
       };
     }
     function cleanup() {
       if (hasDom) {
+        document.removeEventListener?.("visibilitychange", onVis);
+        document.documentElement?.classList?.remove?.("idc-hidden");
+        document.body?.classList?.remove?.("idc-has-shell", "idc-has-dock");
         uiStyleEl?.remove();
         uiStyleEl = null;
         domObs?.disconnect();
         domObs = null;
         domSubs.clear();
+        visSubs.clear();
         dockOff = null;
       }
     }
-    return { ensureStyle, h, makeDraggable, ICONS, group, field, row, inputBox, setModified, seg, confirmBtn, createPanel, togglePanel, createChrome, createLogView, onDom, cleanup };
+    return { ensureStyle, h, makeDraggable, ICONS, group, field, row, inputBox, setModified, seg, confirmBtn, createPanel, togglePanel, createChrome, createLogView, onDom, isHidden, onVisibility, uiLoop, cleanup };
   }
 
   // src/core/ui-form.js
@@ -3183,40 +3561,84 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     return Math.round(Number(m[1]) * ({ k: 1000, m: 1e6, b: 1e9 }[m[2]?.toLowerCase()] || 1));
   }
   function createUiForm({ shell, ledgerApi, toast, state }) {
-    const { h, ICONS, group, field, row, inputBox, setModified, seg, confirmBtn, ensureStyle, createPanel, createChrome, createLogView, togglePanel, onDom } = shell;
+    const { h, ICONS, group, field, row, inputBox, setModified, seg, confirmBtn, ensureStyle, createPanel, createChrome, createLogView, togglePanel, onDom, isHidden, onVisibility, uiLoop } = shell;
     const setText = (el, t) => {
       if (el.textContent !== t)
         el.textContent = t;
     };
+    const setClass = (el, c) => {
+      if (el.className !== c)
+        el.className = c;
+    };
+    const setHidden = (el, v) => {
+      const b = !!v;
+      if (el.hidden !== b)
+        el.hidden = b;
+    };
     const setOn = (b, on) => {
-      b.classList.toggle("on", on);
-      b.setAttribute("aria-pressed", String(on));
+      const f = !!on;
+      if (b.classList.contains("on") !== f) {
+        b.classList.toggle("on", f);
+        b.setAttribute("aria-pressed", String(f));
+      }
     };
     function setMsg(el, m) {
-      el.hidden = !m;
-      el.className = "idc-msg " + (m?.level || "");
-      el.textContent = m?.text || "";
+      setHidden(el, !m);
+      setClass(el, "idc-msg " + (m?.level || ""));
+      setText(el, m?.text || "");
     }
-    const setTone = (el, tone) => {
-      el.className = "idc-dot " + tone;
-    };
+    const setTone = (el, tone) => setClass(el, "idc-dot " + tone);
     function hero(label) {
       const big = h("span", { class: "idc-big" }), sub = h("span", { class: "idc-label" }), bar = h("i"), lab = h("div", { class: "idc-label" }, label);
+      let lastW = "";
       return {
         el: h("div", {}, lab, h("div", { class: "idc-hero" }, big, sub), h("div", { class: "idc-bar" }, bar)),
         set(b, s, pct, l = label) {
           setText(lab, l);
           setText(big, b);
           setText(sub, s);
-          bar.style.width = pct + "%";
+          const w = pct + "%";
+          if (lastW !== w) {
+            bar.style.width = w;
+            lastW = w;
+          }
         }
       };
     }
     function rowList() {
       const el = h("div", { class: "idc-rows" });
-      return { el, set(pairs) {
-        el.replaceChildren(...pairs.map(([k, v]) => row(k, v)));
-      } };
+      const items = [];
+      return {
+        el,
+        set(pairs) {
+          if (pairs.some(([k, v]) => typeof k === "object" || typeof v === "object")) {
+            items.length = 0;
+            el.replaceChildren(...pairs.map(([k, v]) => row(k, v)));
+            return;
+          }
+          const n = pairs.length;
+          while (items.length > n)
+            items.pop().el.remove();
+          for (let i = 0;i < n; i++) {
+            const ks = String(pairs[i][0]), vs = String(pairs[i][1]);
+            if (i < items.length) {
+              const it = items[i];
+              if (it.k !== ks) {
+                it.kEl.textContent = ks;
+                it.k = ks;
+              }
+              if (it.v !== vs) {
+                it.vEl.textContent = vs;
+                it.v = vs;
+              }
+            } else {
+              const kEl = h("span", {}, ks), vEl = h("span", {}, vs), rEl = h("div", { class: "idc-row" }, kEl, vEl);
+              items.push({ el: rEl, kEl, vEl, k: ks, v: vs });
+              el.append(rEl);
+            }
+          }
+        }
+      };
     }
     function stateLine() {
       const dot = h("span", { class: "idc-dot" }), text = h("span");
@@ -3230,9 +3652,9 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       const btn = h("button", { type: "button", onclick: () => onButton?.() }, label);
       const el = h("div", { class: "idc-note", hidden: true }, text, btn);
       return { el, set(msg, showBtn = !!onButton, btnLabel) {
-        el.hidden = !msg;
+        setHidden(el, !msg);
         setText(text, msg || "");
-        btn.hidden = !showBtn;
+        setHidden(btn, !showBtn);
         if (btnLabel != null)
           setText(btn, btnLabel);
       } };
@@ -3286,9 +3708,14 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         sync(issue) {
           const m = typed ? { level: "error", text: typed } : issue || null;
           setMsg(msg, m);
-          box.classList.toggle("bad", m?.level === "error");
-          if (document.activeElement !== input)
-            input.value = format(get());
+          const bad = m?.level === "error";
+          if (box.classList.contains("bad") !== bad)
+            box.classList.toggle("bad", bad);
+          if (document.activeElement !== input) {
+            const fv = format(get());
+            if (input.value !== fv)
+              input.value = fv;
+          }
           const modified = !Object.is(get(), def);
           setModified(el, modified, "Reset to the default (" + (format(def) || placeholder || "none") + ")", () => {
             typed = "";
@@ -3307,10 +3734,13 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         input,
         small,
         sync() {
-          input.checked = !!get();
-          const m = !!get() !== !!def;
-          el.classList.toggle("mod", m);
-          el.title = m ? "Changed from the default" : "";
+          const v = !!get(), m = v !== !!def;
+          if (input.checked !== v)
+            input.checked = v;
+          if (el.classList.contains("mod") !== m) {
+            el.classList.toggle("mod", m);
+            el.title = m ? "Changed from the default" : "";
+          }
           return m;
         }
       };
@@ -3398,8 +3828,9 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       return {
         content: [lock, fs, bk.el],
         sync(locked) {
-          lock.hidden = !locked;
-          fs.disabled = locked;
+          setHidden(lock, !locked);
+          if (fs.disabled !== locked)
+            fs.disabled = locked;
           bk.sync(locked);
         }
       };
@@ -3409,9 +3840,11 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       return {
         el,
         set(text, { hidden = false, hot = false, bad = false } = {}) {
-          el.hidden = hidden;
-          el.classList.toggle("hot", hot);
-          el.classList.toggle("bad", bad);
+          setHidden(el, hidden);
+          if (el.classList.contains("hot") !== !!hot)
+            el.classList.toggle("hot", hot);
+          if (el.classList.contains("bad") !== !!bad)
+            el.classList.toggle("bad", bad);
           setText(el, text);
         }
       };
@@ -3480,10 +3913,16 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       createLogView,
       togglePanel,
       onDom,
+      isHidden,
+      onVisibility,
+      uiLoop,
       fmt,
       num,
       short,
       parseAmount,
+      setText,
+      setClass,
+      setHidden,
       setOn,
       setMsg,
       setTone,
@@ -3510,13 +3949,72 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
   // src/core/pacer.js
   var clock = () => globalThis.performance?.now?.() ?? Date.now();
   var clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+  var swap = (arr, a, b) => {
+    const tmp = arr[a];
+    arr[a] = arr[b];
+    arr[b] = tmp;
+  };
+  function quickselect(arr, k, left = 0, right = arr.length - 1) {
+    while (right > left) {
+      if (right - left > 600) {
+        const n = right - left + 1, i = k - left + 1, z = Math.log(n);
+        const s = 0.5 * Math.exp(2 * z / 3), sd = 0.5 * Math.sqrt(z * s * (n - s) / n) * (i - n / 2 < 0 ? -1 : 1);
+        quickselect(arr, k, Math.max(left, Math.floor(k - i * s / n + sd)), Math.min(right, Math.floor(k + (n - i) * s / n + sd)));
+      }
+      const t = arr[k];
+      let i = left, j = right;
+      swap(arr, left, k);
+      if (arr[right] > t)
+        swap(arr, left, right);
+      while (i < j) {
+        swap(arr, i, j);
+        i++;
+        j--;
+        while (arr[i] < t)
+          i++;
+        while (arr[j] > t)
+          j--;
+      }
+      if (arr[left] === t)
+        swap(arr, left, j);
+      else {
+        j++;
+        swap(arr, j, right);
+      }
+      if (j <= k)
+        left = j + 1;
+      if (k <= j)
+        right = j - 1;
+    }
+  }
+  var medianFromSorted = (s) => {
+    if (!s.length)
+      return null;
+    const m = s.length >> 1;
+    return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+  };
+  var medianBuf = (buf, len) => {
+    if (!len)
+      return null;
+    const m = len >> 1;
+    quickselect(buf, m, 0, len - 1);
+    const hi = buf[m];
+    if (len % 2)
+      return hi;
+    let lo = buf[0];
+    for (let i = 1;i < m; i++)
+      if (buf[i] > lo)
+        lo = buf[i];
+    return (lo + hi) / 2;
+  };
   var median = (a) => {
     if (!a.length)
       return null;
-    const s = [...a].sort((x, y) => x - y), m = s.length >> 1;
-    return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+    const s = [...a].sort((x, y) => x - y);
+    return medianFromSorted(s);
   };
   var MAX_SLOPE_POINTS = 60;
+  var SLOPE_BUF = new Float64Array(MAX_SLOPE_POINTS * (MAX_SLOPE_POINTS - 1) >> 1);
   function slope(points) {
     if (!points || points.length < 3)
       return null;
@@ -3524,47 +4022,62 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       const step = (points.length - 1) / (MAX_SLOPE_POINTS - 1);
       points = Array.from({ length: MAX_SLOPE_POINTS }, (_, i) => points[Math.round(i * step)]);
     }
-    const ts = points.map((p) => p.t);
-    if (Math.max(...ts) - Math.min(...ts) < 60000)
+    const n = points.length;
+    let minT = points[0].t, maxT = minT, allSame = true;
+    const v0 = points[0].v;
+    for (let i = 1;i < n; i++) {
+      const pt = points[i];
+      if (pt.t < minT)
+        minT = pt.t;
+      if (pt.t > maxT)
+        maxT = pt.t;
+      if (pt.v !== v0)
+        allSame = false;
+    }
+    if (maxT - minT < 60000)
       return null;
-    const out = [];
-    for (let i = 0;i < points.length; i++) {
-      for (let j = i + 1;j < points.length; j++) {
-        const dt = points[j].t - points[i].t;
+    if (allSame)
+      return 0;
+    let k = 0;
+    for (let i = 0;i < n; i++) {
+      const pi = points[i];
+      for (let j = i + 1;j < n; j++) {
+        const dt = points[j].t - pi.t;
         if (dt !== 0)
-          out.push((points[j].v - points[i].v) / dt * 3600000);
+          SLOPE_BUF[k++] = (points[j].v - pi.v) / dt * 3600000;
       }
     }
-    return median(out);
+    return medianBuf(SLOPE_BUF, k);
   }
   function createMeasure() {
     const all = new Map;
     function series(name, { window: window2 = 40 } = {}) {
       if (all.has(name))
         return all.get(name);
-      let vals = [];
+      let vals = [], sortedCache = null;
+      const sorted = () => sortedCache ||= [...vals].sort((a, b) => a - b);
       const s = {
         add(x) {
           if (Number.isFinite(x)) {
             vals.push(x);
             if (vals.length > window2)
               vals.shift();
+            sortedCache = null;
           }
         },
         get n() {
           return vals.length;
         },
         get median() {
-          return median(vals);
+          return medianFromSorted(sorted());
         },
         get mad() {
-          const m = median(vals);
+          const m = medianFromSorted(sorted());
           return m === null ? null : median(vals.map((v) => Math.abs(v - m)));
         },
         get p90() {
-          if (!vals.length)
-            return null;
-          return [...vals].sort((a, b) => a - b)[Math.ceil(0.9 * vals.length) - 1];
+          const sc = sorted();
+          return sc.length ? sc[Math.ceil(0.9 * sc.length) - 1] : null;
         },
         get mean() {
           return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
@@ -3576,6 +4089,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         toJSON: () => ({ window: window2, values: [...vals] }),
         load(json) {
           vals = (json?.values ?? []).filter(Number.isFinite).slice(-window2);
+          sortedCache = null;
         }
       };
       all.set(name, s);
@@ -3982,7 +4496,9 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         break;
       }
       const P0 = period(order.length, buildSec, demoSec - backlog0);
-      const steps = live.map((c) => {
+      let best = null, firstBlocked = null;
+      for (let ci = 0;ci < live.length; ci++) {
+        const c = live[ci];
         const k = n[c.b] ?? 0;
         const types = order.length + (k ? 0 : 1);
         const unitGross = price(c.base, owned(c.b), k);
@@ -4012,12 +4528,15 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
           block = "types";
         else if (!k && barred.has(c.b))
           block = "time";
-        const netCd = c.cd - rushNow, perCd = unitCost / netCd;
-        return { c, k, types, route, rushNow, unitGross, unitCost, netCd, P1, perCd, score: perCd + I / 3600 * P1 / netCd, block };
-      }).sort((a, b) => a.score - b.score || a.c.b - b.c.b);
-      const best = steps.find((s) => !s.block);
+        const netCd = c.cd - rushNow, perCd = unitCost / netCd, score = perCd + I / 3600 * P1 / netCd;
+        const step = { c, k, types, route, rushNow, unitGross, unitCost, netCd, P1, perCd, score, block };
+        if (!firstBlocked || score < firstBlocked.score || score === firstBlocked.score && c.b < firstBlocked.c.b)
+          firstBlocked = step;
+        if (!block && (!best || score < best.score || score === best.score && c.b < best.c.b))
+          best = step;
+      }
       if (!best) {
-        blocked = steps[0] ?? null;
+        blocked = firstBlocked;
         binding = blocked?.block ?? null;
         break;
       }
@@ -4221,14 +4740,21 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       if (r < 0)
         break;
       const p = T[r][e];
+      const pr = T[r];
       for (let j = 0;j <= N; j++)
-        T[r][j] /= p;
-      for (const row of [...T.filter((_, i) => i !== r), z]) {
-        const f = row[e];
+        pr[j] /= p;
+      for (let i = 0;i < m; i++) {
+        if (i === r)
+          continue;
+        const row = T[i], f = row[e];
         if (f)
           for (let j = 0;j <= N; j++)
-            row[j] -= f * T[r][j];
+            row[j] -= f * pr[j];
       }
+      const fz = z[e];
+      if (fz)
+        for (let j = 0;j <= N; j++)
+          z[j] -= fz * pr[j];
       basis[r] = e;
     }
     const x = new Array(n).fill(0);
@@ -4244,10 +4770,11 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     const storeCap = input.storeCapPerHour ?? 50 * 7200;
     const owned = input.workshops?.owned ?? 0, buildable = input.workshops?.buildable ?? 0, Wmax = owned + buildable;
     const defRegion = Object.keys(stores)[0] ?? "default";
-    const goods = input.goods.map((g) => {
+    const goods = input.goods.map((g, k) => {
       const uph = g.unitsPerWorkshopHour > 0 ? g.unitsPerWorkshopHour : 0, dem = g.demandPerHour > 0 ? g.demandPerHour : 0;
       return {
         ...g,
+        _k: k,
         region: g.region ?? defRegion,
         uph,
         dem,
@@ -4261,11 +4788,15 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     const budget = Object.fromEntries(items.map((i) => [i, (supply[i] ?? 0) + Math.max(0, (stock[i] ?? 0) - (reserve[i] ?? 0)) / cfg.stockBurnHours]));
     const use = (g, i) => (g.inputs[i] ?? 0) * g.uph;
     const eligible = goods.filter((g) => g.floorOk && g.c > 0);
+    const eligibleSet = new Set(eligible);
     const rowsFor = (gs) => [
       { kind: "workshops", a: gs.map(() => 1), b: Wmax },
       ...items.map((i) => ({ kind: i === "Planks" ? "planks" : "inputs", item: i, a: gs.map((g) => use(g, i)), b: budget[i] })),
       ...gs.map((g, k) => ({ kind: "demand", good: g, a: gs.map((_, j) => +(j === k)), b: g.cap }))
     ];
+    const allRows = rowsFor(goods);
+    for (const r of allRows)
+      r.tol = 0.000000001 * Math.max(1, Math.abs(r.b));
     const maxC = Math.max(1, ...eligible.map((g) => g.c));
     function solve(gs) {
       if (!gs.length)
@@ -4277,42 +4808,60 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     }
     let lp = solve(eligible);
     if (lp.x.filter((v) => v > 0.000000001).length > cfg.maxShelves) {
-      const pick = (from, k, start = 0, acc = []) => {
+      const acc = [];
+      const pick = (from, k, start = 0) => {
         if (acc.length === k) {
           const s = solve(acc);
           if (s.obj > lp.obj || lp.x.filter((v) => v > 0.000000001).length > k)
             lp = s;
           return;
         }
-        for (let i = start;i < from.length; i++)
-          pick(from, k, i + 1, [...acc, from[i]]);
+        for (let i = start;i < from.length; i++) {
+          acc.push(from[i]);
+          pick(from, k, i + 1);
+          acc.pop();
+        }
       };
       pick(eligible, cfg.maxShelves);
     }
-    const tol = (b) => 0.000000001 * Math.max(1, Math.abs(b));
-    const fits = (x, slack = {}) => rowsFor(goods).every((r) => r.a.reduce((s, a, k) => s + a * x[k], 0) <= r.b + tol(r.b) + (r.item && slack[r.item] || 0));
-    const plan = goods.map((g) => {
-      const k = lp.gs.indexOf(g);
-      return k < 0 ? 0 : Math.floor(lp.x[k] + 0.000000001);
-    });
+    const fits = (x, slack = null) => {
+      for (let ri = 0;ri < allRows.length; ri++) {
+        const r = allRows[ri], a = r.a;
+        let lhs = 0;
+        for (let k = 0;k < a.length; k++)
+          lhs += a[k] * x[k];
+        if (lhs > r.b + r.tol + (slack && r.item && slack[r.item] || 0))
+          return false;
+      }
+      return true;
+    };
+    const plan = new Array(goods.length).fill(0);
+    for (let i = 0;i < lp.gs.length; i++)
+      plan[lp.gs[i]._k] = Math.floor(lp.x[i] + 0.000000001);
+    let used = 0;
+    for (let k = 0;k < plan.length; k++)
+      if (plan[k] > 0)
+        used++;
     for (;; ) {
-      const used = plan.filter((v) => v > 0).length;
       let best = -1;
-      goods.forEach((g, k) => {
-        if (!eligible.includes(g) || plan[k] === 0 && used >= cfg.maxShelves || best >= 0 && g.c <= goods[best].c)
-          return;
+      for (let k = 0;k < goods.length; k++) {
+        const g = goods[k];
+        if (!eligibleSet.has(g) || plan[k] === 0 && used >= cfg.maxShelves || best >= 0 && g.c <= goods[best].c)
+          continue;
         plan[k]++;
         if (fits(plan))
           best = k;
         plan[k]--;
-      });
+      }
       if (best < 0)
         break;
+      if (plan[best] === 0)
+        used++;
       plan[best]++;
     }
     const value = (x) => goods.reduce((s, g, k) => s + g.cents * Math.min(x[k] * g.uph, g.dem), 0);
     const cur = goods.map((g) => g.current ?? 0);
-    const curOk = fits(cur, cfg.curSlack) && goods.every((g, k) => !cur[k] || eligible.includes(g)) && cur.filter((v) => v > 0).length <= cfg.maxShelves;
+    const curOk = fits(cur, cfg.curSlack) && goods.every((g, k) => !cur[k] || eligibleSet.has(g)) && cur.filter((v) => v > 0).length <= cfg.maxShelves;
     const keep = curOk && value(plan) <= value(cur) * (1 + cfg.moveGainPct / 100);
     const x = keep ? cur : plan;
     const alloc = Object.fromEntries(goods.map((g, k) => [g.id, x[k]]));
@@ -4354,13 +4903,13 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     for (const r in storesNeeded)
       if (storesNeeded[r] > (stores[r] ?? 0))
         tight.push({ kind: "stores", text: "stores: need " + storesNeeded[r] + " in " + r + ", have " + (stores[r] ?? 0) });
-    const lpX = goods.map((g) => {
-      const k = lp.gs.indexOf(g);
-      return k < 0 ? 0 : lp.x[k];
-    });
-    for (const r of rowsFor(goods)) {
+    const lpSet = new Set(lp.gs);
+    const lpX = new Array(goods.length).fill(0);
+    for (let i = 0;i < lp.gs.length; i++)
+      lpX[lp.gs[i]._k] = lp.x[i];
+    for (const r of allRows) {
       const lhs = r.a.reduce((s, a, k) => s + a * lpX[k], 0);
-      if (r.kind === "demand" ? !lp.gs.includes(r.good) : !eligible.length)
+      if (r.kind === "demand" ? !lpSet.has(r.good) : !eligible.length)
         continue;
       if (r.kind === "demand" && r.good.dem / r.good.uph >= Wmax)
         continue;
@@ -4408,15 +4957,15 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     return c;
   };
   function bestBatch(type, owned, income, cycles) {
-    const cap = 360 * TYPES[type].cd;
-    let best = null;
+    const t = TYPES[type], cd = t.cd, cap = 360 * cd, halfBase = t.base / 2;
+    let best = null, c = 0;
     for (let k = 1;k <= 200; k++) {
-      const c = batchCost2(type, owned, k);
-      const batchesH = Math.min(cycles, cap / (k * TYPES[type].cd));
+      c += Math.floor(t.base * 100 * (20 + owned + k - 1) / 20) / 100 - halfBase + t.items;
+      const batchesH = Math.min(cycles, cap / (k * cd));
       const spendH = batchesH * c;
       if (spendH > income)
         break;
-      const cdH = batchesH * k * TYPES[type].cd, perCd = c / (k * TYPES[type].cd);
+      const cdH = batchesH * k * cd, perCd = c / (k * cd);
       if (!best || cdH > best.cdH + 0.000000001 || Math.abs(cdH - best.cdH) < 0.000000001 && perCd < best.perCd)
         best = { k, perCd, cdH, spendH };
     }
@@ -4565,7 +5114,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
     let uiShell = null;
     let alerts = null;
     const ledger = createLedger({ store, getToast: () => alerts.toast });
-    uiShell = createUiShell({ hasDom: HAS_DOM, state, ledgerApi: ledger.ledgerApi });
+    uiShell = createUiShell({ hasDom: HAS_DOM, state, ledgerApi: ledger.ledgerApi, realHidden: socket.realHidden });
     alerts = createAlerts({
       hasDom: HAS_DOM,
       state,
@@ -4686,7 +5235,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
   }
 
   // src/entries/boot.js
-  var V = "3.1.2";
+  var V = "3.1.3";
   function boot(label, fn) {
     try {
       const core = getCore();
@@ -4842,7 +5391,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         levelCost
       };
     }
-    let unloaded = false, busy = false, loopTimer = null, fails = 0, retryAt = 0;
+    let unloaded = false, busy = false, loopTimer = null, fails = 0, retryAt = 0, previewAt = 0, previewForce = true, uiRev = 1;
     const info = { note: "Off", level: 1, pointsFree: 0, pointsSpent: 0, nextTile: null, nextCost: null, levelCost: null };
     const log = [];
     const note = (kind, text) => {
@@ -4850,6 +5399,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       log.push(new Date().toLocaleTimeString() + " " + text);
       if (log.length > 12)
         log.shift();
+      uiRev++;
     };
     function read(fresh = false) {
       const { ws, st, catalog } = core.walk(fresh);
@@ -4918,6 +5468,7 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         console.error("[autoHq]", e);
       } finally {
         busy = false;
+        uiRev++;
         render();
         ensureLoop();
       }
@@ -4942,6 +5493,8 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
       save();
       fails = 0;
       retryAt = 0;
+      previewForce = true;
+      uiRev++;
       note("info", "Auto HQ " + (on ? "on" : "off"));
       ensureLoop();
       render();
@@ -4954,6 +5507,8 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         return conf.preset;
       conf.preset = id;
       save();
+      previewForce = true;
+      uiRev++;
       note("info", "HQ preset: " + HQ_PRESETS[id].label);
       render();
       return conf.preset;
@@ -4964,6 +5519,8 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         return conf.maxLevel;
       conf.maxLevel = Math.max(1, Math.min(99, Math.floor(n)));
       save();
+      previewForce = true;
+      uiRev++;
       render();
       return conf.maxLevel;
     }
@@ -4973,19 +5530,25 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         return conf.reserveCash;
       conf.reserveCash = Math.floor(n);
       save();
+      previewForce = true;
+      uiRev++;
       render();
       return conf.reserveCash;
     }
     const status = () => (conf.on ? "on" : "off") + ": " + (info.note || "ready");
     const CSS = ".ahq-box{margin:0 0 12px;padding:10px 12px;border:1px solid var(--border,rgba(255,255,255,.12));border-radius:8px;background:var(--surface-2,rgba(255,255,255,.03));font-size:12px;line-height:1.45}" + ".ahq-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.ahq-val{color:var(--ink-2,#b6b6ba);font-variant-numeric:tabular-nums}" + ".ahq-sw{display:inline-flex;align-items:center;gap:6px;cursor:pointer;user-select:none;font-weight:600}.ahq-sw input{position:absolute;opacity:0;width:0;height:0}" + ".ahq-track{width:26px;height:14px;border-radius:7px;background:var(--surface-3,#27272a);border:1px solid var(--border,rgba(255,255,255,.18));position:relative;transition:background .15s}" + '.ahq-track::after{content:"";position:absolute;top:1px;left:1px;width:10px;height:10px;border-radius:50%;background:var(--ink-2,#b6b6ba);transition:transform .15s}' + ".ahq-sw input:checked+.ahq-track{background:var(--status-good,#22b573);border-color:transparent}.ahq-sw input:checked+.ahq-track::after{transform:translateX(12px);background:#fff}" + ".ahq-sw input:focus-visible+.ahq-track{outline:2px solid var(--accent,#5b8def);outline-offset:2px}" + ".ahq-ctl{display:inline-flex;align-items:center;gap:4px;color:var(--ink-2,#b6b6ba)}" + ".ahq-ctl select,.ahq-ctl input{padding:2px 5px;border-radius:4px;border:1px solid var(--border,rgba(255,255,255,.18));background:var(--surface-1,#18181b);color:inherit;font:inherit;font-variant-numeric:tabular-nums}" + ".ahq-ctl input{width:52px}" + ".ahq-list{margin:6px 0 0;padding-left:18px}.ahq-muted{color:var(--muted,#808086)}" + "@media (prefers-reduced-motion:reduce){.ahq-track,.ahq-track::after{transition:none}}";
-    let styleEl = null, domOff = null, box = null, mounted = false, uiSig = "";
+    let styleEl = null, domOff = null, box = null, mounted = false, lastUiRev = -1;
+    const setText = (el, t) => {
+      if (el.textContent !== t)
+        el.textContent = t;
+    };
     function hqPanel() {
       return document.querySelector("section.panel > .panel-head.hq-head")?.parentElement ?? null;
     }
     function inject() {
-      if (!HAS_DOM || unloaded || !mounted)
+      if (!HAS_DOM || unloaded || !mounted || core.ui.isHidden?.())
         return;
-      const panel = hqPanel();
+      const panel = box?.isConnected ? box.parentElement : hqPanel();
       if (!panel) {
         box?.remove();
         return;
@@ -4996,43 +5559,56 @@ body:has(>.idc-docked:not(.idc-ghost)) .idc-toasts{right:calc(var(--idc-dock,360
         const presetSel = h("select", { "aria-label": "HQ preset", "data-ahq": "preset", onchange: (e) => setPreset(e.target.value) }, ...Object.values(HQ_PRESETS).map((p) => h("option", { value: p.id }, p.label)));
         const maxIn = h("input", { type: "number", min: 1, max: 99, step: 1, "aria-label": "Max HQ level", "data-ahq": "maxlv", onchange: (e) => setMaxLevel(e.target.value) });
         box = h("div", { class: "ahq-box", "data-ahq": "box" }, h("div", { class: "ahq-head" }, h("label", { class: "ahq-sw", title: "Automatically buy Headquarters levels and allocate points along the selected path (never resets)" }, input, h("span", { class: "ahq-track" }), h("span", {}, "Auto HQ")), h("label", { class: "ahq-ctl", title: "HQ unlock order preset" }, h("span", {}, "Path"), presetSel), h("label", { class: "ahq-ctl", title: "Stop buying HQ levels once this level is reached" }, h("span", {}, "Max Lv"), maxIn), h("span", { class: "ahq-val", "data-ahq": "val" })), h("div", { class: "ahq-muted", "data-ahq": "note", "aria-live": "polite" }), h("ul", { class: "ahq-list ahq-muted", "data-ahq": "log" }));
-        uiSig = "";
+        lastUiRev = -1;
       }
-      if (box.previousElementSibling !== head)
+      if (box.previousElementSibling !== head) {
         head.after(box);
-      const r = read();
-      if (r && !conf.on) {
-        const p = plan(r.st, r.catalog);
-        Object.assign(info, {
-          level: p.level,
-          pointsFree: p.pointsFree,
-          pointsSpent: p.pointsSpent,
-          nextTile: p.nextTile ? { id: p.nextTile.id, name: p.nextTile.name, have: hq.nodeCount(r.st, p.nextTile.id), total: p.nextTile.costs?.length ?? 0 } : null,
-          nextCost: p.nextCost,
-          levelCost: p.levelCost,
-          note: p.note
-        });
+        previewForce = true;
+        lastUiRev = -1;
       }
-      const sig = JSON.stringify([conf, info, log]);
-      if (sig === uiSig)
+      const now = Date.now();
+      if (!conf.on && (previewForce || now - previewAt >= 2000)) {
+        const r = read();
+        if (r) {
+          previewAt = now;
+          previewForce = false;
+          const p = plan(r.st, r.catalog);
+          Object.assign(info, {
+            level: p.level,
+            pointsFree: p.pointsFree,
+            pointsSpent: p.pointsSpent,
+            nextTile: p.nextTile ? { id: p.nextTile.id, name: p.nextTile.name, have: hq.nodeCount(r.st, p.nextTile.id), total: p.nextTile.costs?.length ?? 0 } : null,
+            nextCost: p.nextCost,
+            levelCost: p.levelCost,
+            note: p.note
+          });
+          uiRev++;
+        }
+      }
+      if (uiRev === lastUiRev)
         return;
-      uiSig = sig;
-      box.querySelector('input[role="switch"]').checked = conf.on;
+      lastUiRev = uiRev;
+      const sw = box.querySelector('input[role="switch"]');
+      if (sw.checked !== conf.on)
+        sw.checked = conf.on;
       const ps = box.querySelector('[data-ahq="preset"]');
-      if (document.activeElement !== ps)
+      if (document.activeElement !== ps && ps.value !== conf.preset)
         ps.value = conf.preset;
-      const ml = box.querySelector('[data-ahq="maxlv"]');
-      if (document.activeElement !== ml)
-        ml.value = String(conf.maxLevel);
-      box.querySelector('[data-ahq="val"]').textContent = "Lv " + info.level + "/99 · " + info.pointsFree + " free pt(s)" + (info.nextTile ? " · Next: " + info.nextTile.name + " (" + info.nextTile.have + "/" + info.nextTile.total + ")" : "");
-      const nt = box.querySelector('[data-ahq="note"]');
-      nt.textContent = info.note || "";
-      nt.hidden = !info.note;
+      const ml = box.querySelector('[data-ahq="maxlv"]'), mls = String(conf.maxLevel);
+      if (document.activeElement !== ml && ml.value !== mls)
+        ml.value = mls;
+      setText(box.querySelector('[data-ahq="val"]'), "Lv " + info.level + "/99 · " + info.pointsFree + " free pt(s)" + (info.nextTile ? " · Next: " + info.nextTile.name + " (" + info.nextTile.have + "/" + info.nextTile.total + ")" : ""));
+      const nt = box.querySelector('[data-ahq="note"]'), ntTxt = info.note || "";
+      setText(nt, ntTxt);
+      if (nt.hidden !== !ntTxt)
+        nt.hidden = !ntTxt;
       box.querySelector('[data-ahq="log"]').replaceChildren(...log.slice(-6).map((l) => h("li", {}, l)));
     }
     const render = () => {
-      if (mounted && !unloaded)
+      if (mounted && !unloaded) {
+        previewForce = true;
         inject();
+      }
     };
     function mountUi() {
       mounted = true;

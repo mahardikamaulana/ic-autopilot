@@ -1,5 +1,5 @@
 // ---- LAB RUNNER UI ---------------------------------------------------------
-import { DEFAULTS, FOCUS, LIST_MAX, TIERS, index, pick, produced } from './decide.js';
+import { DEFAULTS, FOCUS, LIST_MAX, TIERS, index, labsIn, pick, produced, regionIds, slotOf } from './decide.js';
 
 export function createLabUi({ core, hasDom, store, api }) {
   const { cfg, mem, state, read, save, start, stop, exportCfg, importCfg, resetCfg, summary, successInfo, tone, stateText } = api;
@@ -14,9 +14,23 @@ export function createLabUi({ core, hasDom, store, api }) {
   const h = core.h;
   const K = core.ui;
   const fmt = K.fmt;
-  let P = null, chrome = null, timer = null;
+  let P = null, chrome = null, timer = null, settingsDirty = true, resizeRaf = 0;
+  const setText = K.setText ?? ((el, t) => { if (el.textContent !== t) el.textContent = t; });
+  const setClass = K.setClass ?? ((el, c) => { if (el.className !== c) el.className = c; });
+  const setHidden = K.setHidden ?? ((el, v) => { const b = !!v; if (el.hidden !== b) el.hidden = b; });
+  const setProp = (el, k, v) => { if (el[k] !== v) el[k] = v; };
   const refs = {};
   let confirmUntil = 0;
+
+  function chipSummary(r) {
+    if (!r) return null;
+    let total = 0, busy = 0;
+    for (const id of regionIds(r.st)) {
+      const n = labsIn(r.st, id);
+      if (n > 0) { total++; if (slotOf(r.st, id)) busy++; }
+    }
+    return { total, busy };
+  }
 
   const MODES = [
     { id: 'process', label: 'Process study', desc: 'Process study on products your groups make: the one studied least so far, the pricier one on a tie.' },
@@ -43,7 +57,7 @@ export function createLabUi({ core, hasDom, store, api }) {
     if (v > f.max) return { err: `Must be at most ${fmt(f.max)}.` };
     return { v };
   }
-  function setCfg(key, v) { cfg[key] = v; confirmUntil = 0; save(); render(); }
+  function setCfg(key, v) { cfg[key] = v; confirmUntil = 0; settingsDirty = true; save(); render(); }
 
   const listSig = (r) => (r ? index(r.catalog).products.size : 0) + '|' + JSON.stringify(cfg.list);
   function setList(list, rebuild = true) {
@@ -173,60 +187,71 @@ export function createLabUi({ core, hasDom, store, api }) {
     P = K.createPanel({
       id: 'lab', title: 'Lab', cls: 'lab-panel', state: ui, save: saveUi, headExtra: [refs.badge], foot: foot.el,
       tabs: [{ id: 'status', label: 'Status', content: status }, { id: 'settings', label: 'Settings', content: settings.content }, { id: 'log', label: 'Log', content: logt.content }],
-      onClose: () => panel(false), onTab: () => render(), opener: () => chrome?.opener,
+      onClose: () => panel(false), onTab: () => (timer?.trigger ? timer.trigger() : render()), onMin: () => timer?.trigger?.(), opener: () => chrome?.opener,
       defaultPlace: () => ({ right: 20 }),
     });
+    settingsDirty = true;
   }
 
   function renderForm(r) {
     const locked = state.running && !cfg.dryRun;
-    refs.settings.sync(locked);
-    refs.run.el.hidden = !ui.dryRunSwitch;
-    refs.dryRunSwitch.input.disabled = state.running || state.active;
-    refs.run.sync();
-    refs.run.btns.forEach((b) => { b.disabled = state.running || state.active; });
-    refs.listBox.hidden = cfg.mode !== 'list';
-    refs.reserveChips.sync(RESERVE_ITEMS, cfg.mdReserve);
-    if (cfg.mode === 'list') renderList(r);
+    const tab = ui.tab || 'status';
+    if (tab === 'settings' || settingsDirty) {
+      settingsDirty = false;
+      refs.settings.sync(locked);
+      setHidden(refs.listBox, cfg.mode !== 'list');
+      refs.reserveChips.sync(RESERVE_ITEMS, cfg.mdReserve);
+      if (cfg.mode === 'list') renderList(r);
 
-    let changed = 0;
-    for (const m of [refs.mode.sync(), refs.tier.sync(), refs.reserve.sync(), refs.autoClaim.sync(), refs.keepLive.sync()]) if (m) changed++;
-    P.setTabBadge('settings', changed ? changed + ' setting' + (changed > 1 ? 's' : '') + ' changed from the defaults' : '');
+      let changed = 0;
+      for (const m of [refs.mode.sync(), refs.tier.sync(), refs.reserve.sync(), refs.autoClaim.sync(), refs.keepLive.sync()]) if (m) changed++;
+      P.setTabBadge('settings', changed ? changed + ' setting' + (changed > 1 ? 's' : '') + ' changed from the defaults' : '');
+    } else {
+      let changed = 0;
+      for (const k of ['mode', 'tierMode', 'mdReserve', 'autoClaim', 'keepLive']) if (!Object.is(cfg[k], DEFAULTS[k])) changed++;
+      P.setTabBadge('settings', changed ? changed + ' setting' + (changed > 1 ? 's' : '') + ' changed from the defaults' : '');
+    }
+
+    setHidden(refs.run.el, !ui.dryRunSwitch);
+    setProp(refs.dryRunSwitch.input, 'disabled', state.running || state.active);
+    refs.run.sync();
+    const runDis = state.running || state.active;
+    refs.run.btns.forEach((b) => setProp(b, 'disabled', runDis));
 
     const confirming = !state.running && !viewDry() && Date.now() < confirmUntil;
     refs.plan.set(viewDry()
       ? 'Dry run: works out every step and writes "would send …" to the log, but sends nothing.'
       : `Live: starts research and claims results for you, one confirmed step at a time, keeping ${fmt(cfg.mdReserve)} MD.${confirming ? ' Click Confirm start to go.' : ''}`,
     { hidden: state.running, hot: confirming });
-    refs.main.textContent = state.running ? 'Stop' : state.active ? 'Stopping…' : viewDry() ? 'Start dry run' : confirming ? 'Confirm start' : 'Start live';
-    refs.main.disabled = !state.running && (state.active || !r);
-    refs.alt.hidden = !confirming;
+    setText(refs.main, state.running ? 'Stop' : state.active ? 'Stopping…' : viewDry() ? 'Start dry run' : confirming ? 'Confirm start' : 'Start live');
+    setProp(refs.main, 'disabled', !state.running && (state.active || !r));
+    setHidden(refs.alt, !confirming);
   }
 
-  const onResize = () => P?.place();
+  const onResize = () => { if (!resizeRaf && P?.el.isConnected) resizeRaf = requestAnimationFrame(() => { resizeRaf = 0; P?.place(); }); };
 
-  function renderPanel(r, sum) {
-    const t = tone();
-    K.setTone(P.dot, t);
-    refs.badge.textContent = viewDry() ? 'Dry run' : 'Live';
-    refs.badge.className = 'idc-badge' + (viewDry() ? '' : ' live');
-    if (!sum) {
-      refs.hero.set('—', '', 0); refs.rows.set([]); refs.successNote.textContent = '';
-      refs.state.set(t, 'Waiting for the game to load…');
-    } else {
-      const info = successInfo(r, sum), d = sum.d;
-      refs.hero.set(sum.total ? `${sum.busy} of ${sum.total}` : '—', sum.total ? (sum.total === 1 ? 'Lab' : 'Labs') : 'no Lab built yet', sum.total ? (sum.busy / sum.total) * 100 : 0);
-      refs.rows.set([
-        ...(sum.total ? sum.rows.map((x) => [x.name, x.text]) : [['Labs', 'none built yet']]),
-        ['Results waiting', d.pending + (cfg.autoClaim ? '' : ' (auto-claim off)')],
-        ['MD', `${fmt(d.md)} · keeps ${fmt(cfg.mdReserve)}`],
-        ['RD', fmt(d.rd)],
-        ['Catalyst', sum.total ? sum.rows.map((x) => `${x.name} ${fmt(x.catalyst)}`).join(' · ') : '—'],
-        ['Success', info.text],
-        ['This run', `${state.sess.started} started · ${state.sess.claimed} claimed`],
-      ]);
-      refs.successNote.textContent = info.note;
-      refs.state.set(t, stateText(sum));
+  function renderPanel(r, sum, t) {
+    setText(refs.badge, viewDry() ? 'Dry run' : 'Live');
+    setClass(refs.badge, 'idc-badge' + (viewDry() ? '' : ' live'));
+    if ((ui.tab || 'status') === 'status') {
+      if (!sum) {
+        refs.hero.set('—', '', 0); refs.rows.set([]); setText(refs.successNote, '');
+        refs.state.set(t, 'Waiting for the game to load…');
+      } else {
+        const info = successInfo(r, sum), d = sum.d;
+        refs.hero.set(sum.total ? `${sum.busy} of ${sum.total}` : '—', sum.total ? (sum.total === 1 ? 'Lab' : 'Labs') : 'no Lab built yet', sum.total ? (sum.busy / sum.total) * 100 : 0);
+        refs.rows.set([
+          ...(sum.total ? sum.rows.map((x) => [x.name, x.text]) : [['Labs', 'none built yet']]),
+          ['Results waiting', d.pending + (cfg.autoClaim ? '' : ' (auto-claim off)')],
+          ['MD', `${fmt(d.md)} · keeps ${fmt(cfg.mdReserve)}`],
+          ['RD', fmt(d.rd)],
+          ['Catalyst', sum.total ? sum.rows.map((x) => `${x.name} ${fmt(x.catalyst)}`).join(' · ') : '—'],
+          ['Success', info.text],
+          ['This run', `${state.sess.started} started · ${state.sess.claimed} claimed`],
+        ]);
+        setText(refs.successNote, info.note);
+        refs.state.set(t, stateText(sum));
+      }
     }
     renderForm(r);
     K.syncLog(P, ui, refs.logv);
@@ -234,21 +259,23 @@ export function createLabUi({ core, hasDom, store, api }) {
 
   function render() {
     if (!hasDom || state.unloaded) return;
+    const open = !!P?.el.isConnected, expanded = open && !ui.min;
     const r = read();
-    const sum = r ? summary(r) : null;
     const t = tone();
+    const sum = expanded && r && ((ui.tab || 'status') === 'status' || state.running) ? summary(r) : null;
+    const chip = sum ?? chipSummary(r);
     chrome?.setPill(viewDry() ? 'Dry run' : 'Live', t, !state.running);
-    chrome?.setChip(sum?.total ? `Lab ${sum.busy}/${sum.total}` : 'Lab', t, `Lab · ${stateText(sum)}`);
-    const open = !!P?.el.isConnected;
+    chrome?.setChip(chip?.total ? `Lab ${chip.busy}/${chip.total}` : 'Lab', t, `Lab · ${sum ? stateText(sum) : state.running ? (cfg.dryRun ? 'Dry run' : 'Running') : stateText(null)}`);
     chrome?.setOpen(open);
-    if (open) renderPanel(r, sum);
+    if (open) K.setTone(P.dot, t);
+    if (expanded) renderPanel(r, sum, t);
   }
 
   function panel(show = true, opts = {}) {
     if (!hasDom || state.unloaded) return;
     if (show) { if (!P) buildPanel(); P.mount(opts); } else P?.unmount();
     ui.open = !!show; saveUi();
-    render();
+    if (timer?.trigger) timer.trigger(); else render();
   }
 
   function mountUi() {
@@ -260,12 +287,13 @@ export function createLabUi({ core, hasDom, store, api }) {
     });
     if (!ui.dryRunSwitch && !state.running && !state.active) cfg.dryRun = false;
     chrome.mount();
-    timer = setInterval(render, 1000);
+    timer = K.uiLoop ? K.uiLoop(render, { activeMs: 1000, idleMs: 4000, isActive: () => !!P?.el.isConnected && !ui.min }) : { t: setInterval(render, 1000), stop() { clearInterval(this.t); } };
     if (ui.open) panel(true); else render();
     addEventListener('resize', onResize);
   }
   function unmountUi() {
-    clearInterval(timer); timer = null;
+    timer?.stop?.(); timer = null;
+    if (resizeRaf) { cancelAnimationFrame(resizeRaf); resizeRaf = 0; }
     P?.unmount(); chrome?.unmount();
     P = chrome = null;
     removeEventListener('resize', onResize);

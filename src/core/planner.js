@@ -191,7 +191,9 @@ export function plan(input) {
     if (cdGross - rushCd >= R) { binding = 'target'; break; }
     if (units >= maxBatch) { binding = 'batch'; break; }
     const P0 = period(order.length, buildSec, demoSec - backlog0);
-    const steps = live.map((c) => {
+    let best = null, firstBlocked = null;
+    for (let ci = 0; ci < live.length; ci++) {
+      const c = live[ci];
       const k = n[c.b] ?? 0;
       const types = order.length + (k ? 0 : 1);
       const unitGross = price(c.base, owned(c.b), k);
@@ -213,11 +215,12 @@ export function plan(input) {
       else if (c.items.some(({ item, amount }) => !itemCheck(input, item, (k + 1) * amount).ok)) block = 'items';
       else if (!k && order.length >= maxTypes) block = 'types';
       else if (!k && barred.has(c.b)) block = 'time';
-      const netCd = c.cd - rushNow, perCd = unitCost / netCd;
-      return { c, k, types, route, rushNow, unitGross, unitCost, netCd, P1, perCd, score: perCd + I / 3600 * P1 / netCd, block };
-    }).sort((a, b) => a.score - b.score || a.c.b - b.c.b);
-    const best = steps.find((s) => !s.block);
-    if (!best) { blocked = steps[0] ?? null; binding = blocked?.block ?? null; break; }
+      const netCd = c.cd - rushNow, perCd = unitCost / netCd, score = perCd + I / 3600 * P1 / netCd;
+      const step = { c, k, types, route, rushNow, unitGross, unitCost, netCd, P1, perCd, score, block };
+      if (!firstBlocked || score < firstBlocked.score || (score === firstBlocked.score && c.b < firstBlocked.c.b)) firstBlocked = step;
+      if (!block && (!best || score < best.score || (score === best.score && c.b < best.c.b))) best = step;
+    }
+    if (!best) { blocked = firstBlocked; binding = blocked?.block ?? null; break; }
     const N = cdGross - rushCd;
     const worth = N === 0 || units < minUnits
       || best.unitCost <= I / 3600 * Reff * (P0 / N - best.P1 / (N + best.netCd));

@@ -1,47 +1,101 @@
 // ---- pacer and measure (idleCore.pacer, idleCore.measure) ----
 const clock = () => globalThis.performance?.now?.() ?? Date.now();
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
-const median = (a) => {
-  if (!a.length) return null;
-  const s = [...a].sort((x, y) => x - y), m = s.length >> 1;
+const swap = (arr, a, b) => { const tmp = arr[a]; arr[a] = arr[b]; arr[b] = tmp; };
+function quickselect(arr, k, left = 0, right = arr.length - 1) {
+  while (right > left) {
+    if (right - left > 600) {
+      const n = right - left + 1, i = k - left + 1, z = Math.log(n);
+      const s = 0.5 * Math.exp((2 * z) / 3), sd = 0.5 * Math.sqrt((z * s * (n - s)) / n) * (i - n / 2 < 0 ? -1 : 1);
+      quickselect(arr, k, Math.max(left, Math.floor(k - (i * s) / n + sd)), Math.min(right, Math.floor(k + ((n - i) * s) / n + sd)));
+    }
+    const t = arr[k];
+    let i = left, j = right;
+    swap(arr, left, k);
+    if (arr[right] > t) swap(arr, left, right);
+    while (i < j) {
+      swap(arr, i, j);
+      i++; j--;
+      while (arr[i] < t) i++;
+      while (arr[j] > t) j--;
+    }
+    if (arr[left] === t) swap(arr, left, j);
+    else { j++; swap(arr, j, right); }
+    if (j <= k) left = j + 1;
+    if (k <= j) right = j - 1;
+  }
+}
+
+const medianFromSorted = (s) => {
+  if (!s.length) return null;
+  const m = s.length >> 1;
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 };
 
+const medianBuf = (buf, len) => {
+  if (!len) return null;
+  const m = len >> 1;
+  quickselect(buf, m, 0, len - 1);
+  const hi = buf[m];
+  if (len % 2) return hi;
+  let lo = buf[0];
+  for (let i = 1; i < m; i++) if (buf[i] > lo) lo = buf[i];
+  return (lo + hi) / 2;
+};
+
+const median = (a) => {
+  if (!a.length) return null;
+  const s = [...a].sort((x, y) => x - y);
+  return medianFromSorted(s);
+};
+
 const MAX_SLOPE_POINTS = 60;
+const SLOPE_BUF = new Float64Array((MAX_SLOPE_POINTS * (MAX_SLOPE_POINTS - 1)) >> 1);
 export function slope(points) {
   if (!points || points.length < 3) return null;
   if (points.length > MAX_SLOPE_POINTS) {
     const step = (points.length - 1) / (MAX_SLOPE_POINTS - 1);
     points = Array.from({ length: MAX_SLOPE_POINTS }, (_, i) => points[Math.round(i * step)]);
   }
-  const ts = points.map((p) => p.t);
-  if (Math.max(...ts) - Math.min(...ts) < 60000) return null;
-  const out = [];
-  for (let i = 0; i < points.length; i++) {
-    for (let j = i + 1; j < points.length; j++) {
-      const dt = points[j].t - points[i].t;
-      if (dt !== 0) out.push(((points[j].v - points[i].v) / dt) * 3600000);
+  const n = points.length;
+  let minT = points[0].t, maxT = minT, allSame = true;
+  const v0 = points[0].v;
+  for (let i = 1; i < n; i++) {
+    const pt = points[i];
+    if (pt.t < minT) minT = pt.t;
+    if (pt.t > maxT) maxT = pt.t;
+    if (pt.v !== v0) allSame = false;
+  }
+  if (maxT - minT < 60000) return null;
+  if (allSame) return 0;
+  let k = 0;
+  for (let i = 0; i < n; i++) {
+    const pi = points[i];
+    for (let j = i + 1; j < n; j++) {
+      const dt = points[j].t - pi.t;
+      if (dt !== 0) SLOPE_BUF[k++] = ((points[j].v - pi.v) / dt) * 3600000;
     }
   }
-  return median(out);
+  return medianBuf(SLOPE_BUF, k);
 }
 
 export function createMeasure() {
   const all = new Map();
   function series(name, { window = 40 } = {}) {
     if (all.has(name)) return all.get(name);
-    let vals = [];
+    let vals = [], sortedCache = null;
+    const sorted = () => (sortedCache ||= [...vals].sort((a, b) => a - b));
     const s = {
-      add(x) { if (Number.isFinite(x)) { vals.push(x); if (vals.length > window) vals.shift(); } },
+      add(x) { if (Number.isFinite(x)) { vals.push(x); if (vals.length > window) vals.shift(); sortedCache = null; } },
       get n() { return vals.length; },
-      get median() { return median(vals); },
-      get mad() { const m = median(vals); return m === null ? null : median(vals.map((v) => Math.abs(v - m))); },
-      get p90() { if (!vals.length) return null; return [...vals].sort((a, b) => a - b)[Math.ceil(0.9 * vals.length) - 1]; },
+      get median() { return medianFromSorted(sorted()); },
+      get mad() { const m = medianFromSorted(sorted()); return m === null ? null : median(vals.map((v) => Math.abs(v - m))); },
+      get p90() { const sc = sorted(); return sc.length ? sc[Math.ceil(0.9 * sc.length) - 1] : null; },
       get mean() { return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null; },
       get last() { return vals.length ? vals[vals.length - 1] : null; },
       values: () => [...vals],
       toJSON: () => ({ window, values: [...vals] }),
-      load(json) { vals = (json?.values ?? []).filter(Number.isFinite).slice(-window); },
+      load(json) { vals = (json?.values ?? []).filter(Number.isFinite).slice(-window); sortedCache = null; },
     };
     all.set(name, s);
     return s;

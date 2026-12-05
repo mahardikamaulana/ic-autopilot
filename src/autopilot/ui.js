@@ -53,12 +53,16 @@ export function createUi(core, cfg, DEFAULTS, state, { W, store, HAS_DOM, S, D, 
   const saveUi = () => { try { store?.setItem(UI_KEY, JSON.stringify(ui)); } catch {} };
 
   const mk = core.h, K = core.ui;
-  let P = null, chrome = null, uiTimer = null, confirmUntil = 0;
+  const setText = K.setText ?? ((el, t) => { if (el.textContent !== t) el.textContent = t; });
+  const setClass = K.setClass ?? ((el, c) => { if (el.className !== c) el.className = c; });
+  const setHidden = K.setHidden ?? ((el, v) => { const b = !!v; if (el.hidden !== b) el.hidden = b; });
+  const setProp = (el, k, v) => { if (el[k] !== v) el[k] = v; };
+  let P = null, chrome = null, uiTimer = null, confirmUntil = 0, settingsDirty = true, lastLogSig = '', resizeRaf = 0;
   const refs = {};
   let Rn = null;
   const setRunner = (r) => { Rn = r; };
 
-  function setCfg(key, v) { cfg[key] = v; confirmUntil = 0; state.save(); render(); }
+  function setCfg(key, v) { cfg[key] = v; confirmUntil = 0; settingsDirty = true; state.save(); render(); }
   const shownOf = (key, v) => (Number.isFinite(v) ? K.fmt(FIELDS[key]?.kind === 'pct' ? v * 100 : v) : '');
 
   function parseField(key, text) {
@@ -143,9 +147,11 @@ export function createUi(core, cfg, DEFAULTS, state, { W, store, HAS_DOM, S, D, 
     P = K.createPanel({
       id: 'ap', title: 'Autopilot', cls: 'egp-panel', state: ui, save: saveUi, headExtra: [refs.badge], foot: foot.el,
       tabs: [{ id: 'status', label: 'Status', content: status }, { id: 'settings', label: 'Settings', content: refs.settings.content }, { id: 'log', label: 'Log', content: logt.content }],
-      onClose: () => panel(false), onTab: () => render(), opener: () => chrome?.opener,
+      onClose: () => panel(false), onTab: () => (uiTimer?.trigger ? uiTimer.trigger() : render()), onMin: () => uiTimer?.trigger?.(), opener: () => chrome?.opener,
       defaultPlace: () => { const side = document.querySelector('.primary-navigation')?.getBoundingClientRect(); return { left: side && side.right < innerWidth / 2 ? Math.round(side.right + 16) : 20 }; },
     });
+    settingsDirty = true;
+    lastLogSig = '';
   }
 
   const viewDry = () => !!cfg.dryRun;
@@ -224,98 +230,119 @@ export function createUi(core, cfg, DEFAULTS, state, { W, store, HAS_DOM, S, D, 
     return null;
   }
 
+  function countChangedCfg() {
+    let n = !Object.is(cfg.plan, DEFAULTS.plan) ? 1 : 0;
+    for (const k of Object.keys(FIELDS)) if (!Object.is(cfg[k], DEFAULTS[k])) n++;
+    for (const [k] of [...CHECKS, ...ADV_CHECKS]) if (!!cfg[k] !== !!DEFAULTS[k]) n++;
+    return n;
+  }
+
   function renderPanel(s, ph, cp, t) {
-    K.setTone(P.dot, t);
     const on = state.running || !!cp?.running, dry = state.running || !cp?.running ? viewDry() : cp.dryRun;
-    refs.badge.textContent = dry ? 'Dry run' : 'Live';
-    refs.badge.className = 'idc-badge' + (dry ? '' : ' live');
-    if (!s) {
-      refs.hero.set('—', '', 0); refs.rows.set([]); refs.check.set([]);
-      refs.state.set(t, 'Waiting for the game to load…');
-    } else {
-      const cv = coreView(cp);
-      const list = Rn.checklist(s);
-      const marks = list.filter(([, v]) => /^(✓|·|researching|queued)/.test(v));
-      const plan = planOf(cfg.plan).label;
-      if (cv) refs.hero.set(cp.stage === 'END' ? (cp.lategameStage ? 'Stage ' + cp.lategameStage : 'Done') : cp.stage ? 'Stage ' + cp.stage : 'Starting', cp.stage === 'END' ? (cp.lategameStage ? 'lategame · ' + (lgStageName(cp.lategameStage) ?? '') : 'end conditions met') : cp.stage ? 'of ' + lastStage() + ' · core game' : 'core game', cpProgress(cp), plan);
-      else refs.hero.set(ph === 'done' ? 'Early game done' : `Phase ${ph}`, ph === 'done' ? 'core game next' : 'of ' + phaseCount() + ' · early game',
-        (ph === 'done' ? 100 : marks.length ? (marks.filter(([, v]) => v.startsWith('✓')).length / marks.length) * 100 : 0) / (stages().length + 1), plan);
-      const cr = Rn.cashRate();
-      refs.rows.set([
-        ...(cv ? [['Early game', '✓ done']] : cp ? [['Core game', (cp.stage ? 'stage ' + cp.stage + ' · ' : '') + cpMode(cp)]] : []),
-        ...(cv && cp.resumeIn ? [['Core game', cpMode(cp)]] : []),
-        ...(cv && state.running ? [['Autopilot chores', cfg.dryRun ? 'dry run, sends nothing' : s.autoPower ? 'selling, bill resume' : 'until Auto power is on']] : []),
-        ['Money', cv ? usd(s.money) : `${usd(s.money)} · floor ${usd(moneyFloor(s))}`],
-        ['CD', K.fmt(s.cd)],
-        ['Acres', `${s.acresUsed} / ${s.acresOwned} · next ${usd(acrePrice(s.landBought))}`],
-        ...(cv ? [] : [['Power', powerText(s)]]),
-        ['Courier', s.courierFree ? 'free' : `busy, ${A.courierEta(s)}`],
-        ...(cv ? [] : [['Actions', `${Rn.actionsCount} sent this session`]]),
-        ...(cr ? [['Cash change', `${signed(cr.perHour)}/h (last ${cr.mins} min)`]] : []),
-        ...(Rn.rateScale < 1 ? [['Pace', `${Math.round(Rn.rateScale * 100)}% after an action the server did not apply`]] : []),
-      ]);
-      const skip = new Set(['Phase', 'Money', 'CD', 'Acres', 'Power', 'Courier']);
-      refs.check.set(cv ? [['Early game · Phases 1-' + phaseCount(), '✓'], ...cpChecklist(cp)]
-        : [...list.filter(([k]) => !skip.has(k)).map(([k, v]) => [k, String(v)]), ...stages().map(([k, what]) => ['Stage ' + k + ' · ' + what, '·'])]);
-      const held = state.running && state.heldReason();
-      let next;
-      try { const d = D.decide(s); next = d.wait ? 'Waiting: ' + d.wait : 'Next: ' + d.reason; } catch (e) { next = 'error: ' + e.message; }
-      const cpLine = cp && (cp.running || cp.resumeIn || !state.running) ? (cp.running ? (cp.dryRun ? 'Dry run. ' : '') + 'Core plan ' + (cp.next ? 'next: ' + cp.next : cp.waits[0] ? 'waiting: ' + cp.waits[0] : 'is reading the game…')
-        : cp.resumeIn ? `Core plan resuming Live in ${cp.resumeIn} s.`
-        : 'Core plan stopped' + (cp.stopReason ? ': ' + cp.stopReason : '') + '.') : '';
-      refs.state.set(t, cv ? cpLine || 'Core plan stopped.'
-        : held ? `Paused: ${held}`
-          : cpLine ? cpLine
-            : state.running ? (cfg.dryRun ? 'Dry run. ' : '') + next
-              : (Rn.stopReason ? `Stopped: ${Rn.stopReason}. ` : 'Stopped. ') + next);
-    }
+    setText(refs.badge, dry ? 'Dry run' : 'Live');
+    setClass(refs.badge, 'idc-badge' + (dry ? '' : ' live'));
+    const tab = ui.tab || 'status';
     const cv = coreView(cp);
-    const n = cdFarmNote(cv);
-    refs.cdNote.set(n?.text ?? '', !!n?.btn && !!W.cdFarm?.panel);
-    const recent = cv ? core.ledger.list().filter((e) => e.mod === 'CP').slice(-6).reverse().map((e) => new Date(e.t).toLocaleTimeString() + ' ' + e.text) : Rn.log;
-    refs.log.replaceChildren(...recent.map((l) => mk('div', {}, l)));
-    if (Rn.liveCountdownUntil) {
-      const sLeft = Math.max(0, Math.ceil((Rn.liveCountdownUntil - Date.now()) / 1000));
-      refs.live.set(
-        `Resuming Live after the reload in ${sLeft} s. ${ui.dryRunSwitch ? 'Cancel to resume as a dry run instead.' : 'Cancel to stay stopped.'}`,
-        true,
-        ui.dryRunSwitch ? 'Cancel: resume as a dry run' : 'Cancel',
-      );
-    } else if (cp?.resumeIn) {
-      const keepDry = cp.running && cp.dryRun;
-      refs.live.set(
-        `Core plan resumes Live after the reload in ${cp.resumeIn} s. ${keepDry ? 'Cancel to keep it a dry run.' : 'Cancel to stay stopped.'}`,
-        true,
-        keepDry ? 'Cancel: keep dry run' : 'Cancel',
-      );
-    } else refs.live.set('');
-    refs.stall.set(Rn.stalled ? `Looks stalled: ${Rn.stalled}. Autopilot keeps running; check the log below.` : '');
+
+    if (tab === 'status') {
+      if (!s) {
+        refs.hero.set('—', '', 0); refs.rows.set([]); refs.check.set([]);
+        refs.state.set(t, 'Waiting for the game to load…');
+      } else {
+        const list = !cv ? Rn.checklist(s) : null;
+        const marks = list ? list.filter(([, v]) => /^(✓|·|researching|queued)/.test(v)) : [];
+        const plan = planOf(cfg.plan).label;
+        if (cv) refs.hero.set(cp.stage === 'END' ? (cp.lategameStage ? 'Stage ' + cp.lategameStage : 'Done') : cp.stage ? 'Stage ' + cp.stage : 'Starting', cp.stage === 'END' ? (cp.lategameStage ? 'lategame · ' + (lgStageName(cp.lategameStage) ?? '') : 'end conditions met') : cp.stage ? 'of ' + lastStage() + ' · core game' : 'core game', cpProgress(cp), plan);
+        else refs.hero.set(ph === 'done' ? 'Early game done' : `Phase ${ph}`, ph === 'done' ? 'core game next' : 'of ' + phaseCount() + ' · early game',
+          (ph === 'done' ? 100 : marks.length ? (marks.filter(([, v]) => v.startsWith('✓')).length / marks.length) * 100 : 0) / (stages().length + 1), plan);
+        const cr = Rn.cashRate();
+        refs.rows.set([
+          ...(cv ? [['Early game', '✓ done']] : cp ? [['Core game', (cp.stage ? 'stage ' + cp.stage + ' · ' : '') + cpMode(cp)]] : []),
+          ...(cv && cp.resumeIn ? [['Core game', cpMode(cp)]] : []),
+          ...(cv && state.running ? [['Autopilot chores', cfg.dryRun ? 'dry run, sends nothing' : s.autoPower ? 'selling, bill resume' : 'until Auto power is on']] : []),
+          ['Money', cv ? usd(s.money) : `${usd(s.money)} · floor ${usd(moneyFloor(s))}`],
+          ['CD', K.fmt(s.cd)],
+          ['Acres', `${s.acresUsed} / ${s.acresOwned} · next ${usd(acrePrice(s.landBought))}`],
+          ...(cv ? [] : [['Power', powerText(s)]]),
+          ['Courier', s.courierFree ? 'free' : `busy, ${A.courierEta(s)}`],
+          ...(cv ? [] : [['Actions', `${Rn.actionsCount} sent this session`]]),
+          ...(cr ? [['Cash change', `${signed(cr.perHour)}/h (last ${cr.mins} min)`]] : []),
+          ...(Rn.rateScale < 1 ? [['Pace', `${Math.round(Rn.rateScale * 100)}% after an action the server did not apply`]] : []),
+        ]);
+        const skip = new Set(['Phase', 'Money', 'CD', 'Acres', 'Power', 'Courier']);
+        refs.check.set(cv ? [['Early game · Phases 1-' + phaseCount(), '✓'], ...cpChecklist(cp)]
+          : [...list.filter(([k]) => !skip.has(k)).map(([k, v]) => [k, String(v)]), ...stages().map(([k, what]) => ['Stage ' + k + ' · ' + what, '·'])]);
+        const held = state.running && state.heldReason();
+        let next = '';
+        if (!cv) {
+          try { const d = D.decide(s); next = d.wait ? 'Waiting: ' + d.wait : 'Next: ' + d.reason; } catch (e) { next = 'error: ' + e.message; }
+        }
+        const cpLine = cp && (cp.running || cp.resumeIn || !state.running) ? (cp.running ? (cp.dryRun ? 'Dry run. ' : '') + 'Core plan ' + (cp.next ? 'next: ' + cp.next : cp.waits[0] ? 'waiting: ' + cp.waits[0] : 'is reading the game…')
+          : cp.resumeIn ? `Core plan resuming Live in ${cp.resumeIn} s.`
+          : 'Core plan stopped' + (cp.stopReason ? ': ' + cp.stopReason : '') + '.') : '';
+        refs.state.set(t, cv ? cpLine || 'Core plan stopped.'
+          : held ? `Paused: ${held}`
+            : cpLine ? cpLine
+              : state.running ? (cfg.dryRun ? 'Dry run. ' : '') + next
+                : (Rn.stopReason ? `Stopped: ${Rn.stopReason}. ` : 'Stopped. ') + next);
+      }
+      const n = cdFarmNote(cv);
+      refs.cdNote.set(n?.text ?? '', !!n?.btn && !!W.cdFarm?.panel);
+      const recent = cv ? core.ledger.list().filter((e) => e.mod === 'CP').slice(-6).reverse().map((e) => new Date(e.t).toLocaleTimeString() + ' ' + e.text) : Rn.log;
+      const rSig = recent.join('\n');
+      if (rSig !== lastLogSig) { lastLogSig = rSig; refs.log.replaceChildren(...recent.map((l) => mk('div', {}, l))); }
+      if (Rn.liveCountdownUntil) {
+        const sLeft = Math.max(0, Math.ceil((Rn.liveCountdownUntil - Date.now()) / 1000));
+        refs.live.set(
+          `Resuming Live after the reload in ${sLeft} s. ${ui.dryRunSwitch ? 'Cancel to resume as a dry run instead.' : 'Cancel to stay stopped.'}`,
+          true,
+          ui.dryRunSwitch ? 'Cancel: resume as a dry run' : 'Cancel',
+        );
+      } else if (cp?.resumeIn) {
+        const keepDry = cp.running && cp.dryRun;
+        refs.live.set(
+          `Core plan resumes Live after the reload in ${cp.resumeIn} s. ${keepDry ? 'Cancel to keep it a dry run.' : 'Cancel to stay stopped.'}`,
+          true,
+          keepDry ? 'Cancel: keep dry run' : 'Cancel',
+        );
+      } else refs.live.set('');
+      refs.stall.set(Rn.stalled ? `Looks stalled: ${Rn.stalled}. Autopilot keeps running; check the log below.` : '');
+    }
+
     K.syncLog(P, ui, refs.logv);
-    refs.alertBtn.hidden = core.notifyPerm() !== 'default';
+    if (tab === 'log') setHidden(refs.alertBtn, core.notifyPerm() !== 'default');
 
-    refs.settings.sync(state.running && !cfg.dryRun);
-    let changed = refs.planSel.sync() ? 1 : 0;
-    for (const f of Object.values(refs.fields)) if (f.sync()) changed++;
-    for (const k of Object.keys(refs.toggles)) if (refs.toggles[k].sync()) changed++;
-    P.setTabBadge('settings', changed ? changed + ' setting' + (changed > 1 ? 's' : '') + ' changed from the defaults' : '');
-    refs.billNow.textContent = `Now ${cfg.billHours} h${s ? ` = ${usd(moneyFloor(s))} kept` : ''}. Back to 1 h on reload.`;
+    if (tab === 'settings' || settingsDirty) {
+      settingsDirty = false;
+      refs.settings.sync(state.running && !cfg.dryRun);
+      let changed = refs.planSel.sync() ? 1 : 0;
+      for (const f of Object.values(refs.fields)) if (f.sync()) changed++;
+      for (const k of Object.keys(refs.toggles)) if (refs.toggles[k].sync()) changed++;
+      P.setTabBadge('settings', changed ? changed + ' setting' + (changed > 1 ? 's' : '') + ' changed from the defaults' : '');
+      setText(refs.billNow, `Now ${cfg.billHours} h${s ? ` = ${usd(moneyFloor(s))} kept` : ''}. Back to 1 h on reload.`);
+    } else {
+      const changed = countChangedCfg();
+      P.setTabBadge('settings', changed ? changed + ' setting' + (changed > 1 ? 's' : '') + ' changed from the defaults' : '');
+    }
 
-    refs.mode.el.hidden = !ui.dryRunSwitch;
-    refs.dryRunSwitch.input.disabled = state.running || state.active;
+    setHidden(refs.mode.el, !ui.dryRunSwitch);
+    setProp(refs.dryRunSwitch.input, 'disabled', state.running || state.active);
     refs.mode.sync();
-    refs.mode.btns.forEach((b) => { b.disabled = on || state.active; });
-    const other = Rn.lockOwner() && Rn.lockOwner() !== state.TAB && !state.running;
+    const modeDis = on || state.active;
+    refs.mode.btns.forEach((b) => setProp(b, 'disabled', modeDis));
+    const owner = !on ? Rn.lockOwner() : null;
+    const other = owner && owner !== state.TAB && !state.running;
     const confirming = !on && !viewDry() && Date.now() < confirmUntil;
     refs.plan.set(viewDry()
       ? 'Dry run: works out every step and writes it to the log, but sends nothing.'
       : `Live: sends actions to the game, one confirmed step at a time, and never spends below the power-bill floor${s ? ` (${usd(moneyFloor(s))})` : ''}.${confirming ? ' Click Confirm start to go.' : ''}`,
       { hidden: on, hot: confirming });
-    refs.main.textContent = on ? 'Stop' : other ? 'Running in another tab' : state.active ? 'Stopping…' : viewDry() ? 'Start dry run' : confirming ? 'Confirm start' : 'Start live';
-    refs.main.disabled = !on && (other || state.active || !s);
-    refs.alt.hidden = !confirming;
+    setText(refs.main, on ? 'Stop' : other ? 'Running in another tab' : state.active ? 'Stopping…' : viewDry() ? 'Start dry run' : confirming ? 'Confirm start' : 'Start live');
+    setProp(refs.main, 'disabled', !on && (other || state.active || !s));
+    setHidden(refs.alt, !confirming);
   }
 
-  const onResize = () => P?.place();
+  const onResize = () => { if (!resizeRaf && P?.el.isConnected) resizeRaf = requestAnimationFrame(() => { resizeRaf = 0; P?.place(); }); };
 
   function render() {
     if (!HAS_DOM || state.unloaded) return;
@@ -327,16 +354,17 @@ export function createUi(core, cfg, DEFAULTS, state, { W, store, HAS_DOM, S, D, 
     chrome?.setPill(!coreView(cp) && state.heldReason() ? 'Held' : dry ? 'Dry run' : ph === 'done' ? (stage ? 'Core ' + stage : 'P' + phaseCount() + ' done') : `P${ph ?? '?'}`, t, !(state.running || cp?.running));
     chrome?.setChip(ph == null ? 'Autopilot' : ph === 'done' ? (stage ? 'Stage ' + stage : 'Early game done') : `Phase ${ph}`, t,
       `Autopilot · ${state.running ? (state.heldReason() ? 'paused' : cfg.dryRun ? 'dry run' : 'live') : 'stopped'}` + (cp ? ' · Core plan · ' + cpMode(cp) : ''));
-    const open = !!P?.el.isConnected;
+    const open = !!P?.el.isConnected, expanded = open && !ui.min;
     chrome?.setOpen(open);
-    if (open) renderPanel(s, ph, cp, t);
+    if (open) K.setTone(P.dot, t);
+    if (expanded) renderPanel(s, ph, cp, t);
   }
 
   function panel(show = true, opts = {}) {
     if (!HAS_DOM || state.unloaded) return;
     if (show) { if (!P) buildPanel(); P.mount(opts); } else P?.unmount();
     ui.open = !!show; saveUi();
-    render();
+    if (uiTimer?.trigger) uiTimer.trigger(); else render();
   }
 
   function mountUi() {
@@ -348,13 +376,14 @@ export function createUi(core, cfg, DEFAULTS, state, { W, store, HAS_DOM, S, D, 
     });
     if (!ui.dryRunSwitch && !state.running && !state.active) cfg.dryRun = false;
     chrome.mount();
-    uiTimer = setInterval(render, 1000);
+    uiTimer = K.uiLoop ? K.uiLoop(render, { activeMs: 1000, idleMs: 4000, isActive: () => !!P?.el.isConnected && !ui.min }) : { t: setInterval(render, 1000), stop() { clearInterval(this.t); } };
     if (ui.open) panel(true); else render();
     addEventListener('resize', onResize);
   }
 
   function unmountUi() {
-    clearInterval(uiTimer); uiTimer = null;
+    uiTimer?.stop?.(); uiTimer = null;
+    if (resizeRaf) { cancelAnimationFrame(resizeRaf); resizeRaf = 0; }
     P?.unmount(); chrome?.unmount();
     P = chrome = null;
     if (typeof removeEventListener === 'function') removeEventListener('resize', onResize);

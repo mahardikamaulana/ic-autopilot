@@ -24,7 +24,15 @@ export function createHelpers(core, cfg) {
       const C = P.normalize(raw);
       const by = (m) => Object.fromEntries(Object.values(m ?? {}).map((e) => [e.name, e.id]));
       const pieces = Object.fromEntries([...(raw.machines ?? []), ...(raw.belts ?? [])].map((p) => [p.item, p]));
-      x = { C, techs: raw.techs ?? [], pieces, b: by(C.buildings), r: by(C.recipes), i: by(C.items) };
+      const baseByKey = new Map();
+      for (const r of Object.values(C.recipes)) {
+        const out = r.outputs?.[0]?.item;
+        if (r.inputs?.length && out != null) {
+          const bk = r.building + ':' + out;
+          if (!baseByKey.has(bk)) baseByKey.set(bk, r);
+        }
+      }
+      x = { C, techs: raw.techs ?? [], pieces, baseByKey, b: by(C.buildings), r: by(C.recipes), i: by(C.items) };
       idxRef.set(raw, x);
     }
     return x;
@@ -57,6 +65,9 @@ export function createHelpers(core, cfg) {
   function floorAction(ctx, memName, key, r, obj, waitPre, act) {
     const mm = ctx.mem?.(memName), mk = memName + ':' + key, m = mm?.get?.() ?? {}, now = ctx.now ?? Date.now();
     const failAt = m.floorFail?.[key] ?? floorFail.get(mk) ?? null, retryMs = Math.max(0, cfg.floorRetryMin ?? 10) * 60000;
+    if (floorFail.size > 200) {
+      for (const [k, ft] of floorFail) if (ft == null || now - ft >= retryMs) floorFail.delete(k);
+    }
     if (failAt != null && now - failAt < retryMs) return { wait: waitPre + ': retry in ' + Math.ceil((retryMs - (now - failAt)) / 60000) + ' min' };
     let marked = false;
     const until = (x) => {
@@ -74,7 +85,7 @@ export function createHelpers(core, cfg) {
 
   function view(st, raw, deals = [], region = REGION) {
     const N = names(raw), C = N.C;
-    const baseOf = (r) => Object.values(C.recipes).find((x) => x.building === r.building && x.inputs?.length && x.outputs?.[0]?.item === r.outputs?.[0]?.item);
+    const baseOf = (r) => N.baseByKey.get(r.building + ':' + r.outputs?.[0]?.item) ?? null;
     const groups = Object.entries(st.groups ?? {}).map(([id, g]) => {
       const pr = g.recipe != null && !C.recipes[g.recipe] ? st.recipes?.[g.recipe] : null, b = pr ? baseOf(pr) : null;
       return { id: +id, ...g, ...(b ? { recipe: b.id, process: g.recipe } : {}) };

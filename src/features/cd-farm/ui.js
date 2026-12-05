@@ -17,7 +17,11 @@ export function createCdFarmUi({ core, W, ctx, actions }) {
   const fmt = K.fmt;
   const short = K.short;
 
-  let P = null, chrome = null, timer = null, discardUntil = 0;
+  let P = null, chrome = null, timer = null, discardUntil = 0, settingsDirty = true, resizeRaf = 0;
+  const setText = K.setText ?? ((el, t) => { if (el.textContent !== t) el.textContent = t; });
+  const setClass = K.setClass ?? ((el, c) => { if (el.className !== c) el.className = c; });
+  const setHidden = K.setHidden ?? ((el, v) => { const b = !!v; if (el.hidden !== b) el.hidden = b; });
+  const setProp = (el, k, v) => { if (el[k] !== v) el[k] = v; };
   const refs = {};
 
   function tone() {
@@ -62,7 +66,7 @@ export function createCdFarmUi({ core, W, ctx, actions }) {
     if (f.max != null && v > f.max) return { err: `Must be at most ${fmt(f.max)}.` };
     return { v };
   }
-  function setCfg(key, v) { cfg[key] = v; confirmUntil = 0; save(); render(); }
+  function setCfg(key, v) { cfg[key] = v; confirmUntil = 0; settingsDirty = true; save(); render(); }
   function amountOf(key, extra = []) {
     const f = FIELDS[key];
     return K.amountField({
@@ -213,33 +217,49 @@ export function createCdFarmUi({ core, W, ctx, actions }) {
     P = K.createPanel({
       id: 'cd', title: 'CD Farm', cls: 'cdf-panel', state: ui, save: saveUi, headExtra: [refs.badge], foot: foot.el,
       tabs: [{ id: 'status', label: 'Status', content: status }, { id: 'settings', label: 'Settings', content: settings.content }, { id: 'log', label: 'Log', content: logt.content }],
-      onClose: () => panel(false), onTab: () => render(), opener: () => chrome?.opener,
+      onClose: () => panel(false), onTab: () => (timer?.trigger ? timer.trigger() : render()), onMin: () => timer?.trigger?.(), opener: () => chrome?.opener,
       defaultPlace: () => ({ right: 20 }),
     });
+    settingsDirty = true;
+  }
+
+  function countChangedCfg() {
+    let n = 0;
+    for (const k of ['building', 'budget', 'pace', 'land', 'fullBatch', 'autoResume', 'autoStart', 'solo', 'region', ...AMOUNTS]) {
+      if (!Object.is(cfg[k], DEFAULTS[k])) n++;
+    }
+    return n;
   }
 
   function renderForm(r) {
     const busy = state.running || state.active;
     const auto = isAuto();
-    refs.settings.sync(busy);
-    refs.dryRunSwitch.input.disabled = busy;
-    refs.grpAuto.hidden = !auto; refs.grpBudget.hidden = auto; refs.grpBatches.hidden = auto; refs.maxSpendPerMin.el.hidden = auto;
-    const bldText = auto ? AUTO_BLD : r ? `${bld().name}: $${fmt(bld().base)} base, 1 CD and 1 acre each. You own ${r.ownedCamps}, so the next one costs $${fmt(campCost(r.ownedCamps, 1))} and each one you own adds $${fmt(bld().base / 20)}. Pick the one you own fewer of.` : undefined;
-
-    let changed = 0;
-    const count = (m) => { if (m) changed++; };
-    count(refs.building.sync(bldText)); count(refs.budget.sync()); count(refs.pace.sync()); count(refs.land.sync());
-    count(refs.full.sync()); count(refs.auto.sync()); count(refs.autoOn.sync()); count(refs.solo.sync()); count(refs.region.sync());
-    refs.floorPicks.sync(FLOOR_ITEMS, cfg.minMoney);
-    if (r) refs.targetPicks.sync(targetItems(r), cfg.targetCd);
+    const tab = ui.tab || 'status';
     const issues = r && !busy && !auto ? checkPlan(r) : [];
-    const issueFor = (key) => issues.find((i) => i.field === key);
-    for (const key of AMOUNTS) count(refs[key].sync(issueFor(key)));
-    K.setMsg(refs.landMsg, issueFor('land'));
-    refs.full.small.textContent = cfg.fullBatch
-      ? `Always ${cfg.batch} ${bld().plural} per cycle; waits instead of building fewer.`
-      : `Builds fewer than ${cfg.batch} when money or land is short.`;
-    P.setTabBadge('settings', changed ? changed + ' setting' + (changed > 1 ? 's' : '') + ' changed from the defaults' : '');
+    if (tab === 'settings' || settingsDirty) {
+      settingsDirty = false;
+      refs.settings.sync(busy);
+      setProp(refs.dryRunSwitch.input, 'disabled', busy);
+      setHidden(refs.grpAuto, !auto); setHidden(refs.grpBudget, auto); setHidden(refs.grpBatches, auto); setHidden(refs.maxSpendPerMin.el, auto);
+      const bldText = auto ? AUTO_BLD : r ? `${bld().name}: $${fmt(bld().base)} base, 1 CD and 1 acre each. You own ${r.ownedCamps}, so the next one costs $${fmt(campCost(r.ownedCamps, 1))} and each one you own adds $${fmt(bld().base / 20)}. Pick the one you own fewer of.` : undefined;
+
+      let changed = 0;
+      const count = (m) => { if (m) changed++; };
+      count(refs.building.sync(bldText)); count(refs.budget.sync()); count(refs.pace.sync()); count(refs.land.sync());
+      count(refs.full.sync()); count(refs.auto.sync()); count(refs.autoOn.sync()); count(refs.solo.sync()); count(refs.region.sync());
+      refs.floorPicks.sync(FLOOR_ITEMS, cfg.minMoney);
+      if (r) refs.targetPicks.sync(targetItems(r), cfg.targetCd);
+      const issueFor = (key) => issues.find((i) => i.field === key);
+      for (const key of AMOUNTS) count(refs[key].sync(issueFor(key)));
+      K.setMsg(refs.landMsg, issueFor('land'));
+      setText(refs.full.small, cfg.fullBatch
+        ? `Always ${cfg.batch} ${bld().plural} per cycle; waits instead of building fewer.`
+        : `Builds fewer than ${cfg.batch} when money or land is short.`);
+      P.setTabBadge('settings', changed ? changed + ' setting' + (changed > 1 ? 's' : '') + ' changed from the defaults' : '');
+    } else {
+      const changed = countChangedCfg();
+      P.setTabBadge('settings', changed ? changed + ' setting' + (changed > 1 ? 's' : '') + ' changed from the defaults' : '');
+    }
 
     const blocking = AMOUNTS.some((k) => refs[k].error) || issues.some((i) => i.level === 'error');
     const confirming = !busy && !state.resumable && !blocking && Date.now() < confirmUntil;
@@ -247,60 +267,62 @@ export function createCdFarmUi({ core, W, ctx, actions }) {
     refs.pilot.set(!busy && pilot?.busy ? 'Autopilot is running live. Starting pauses it after its current step; it goes on when the farm stops.' : '');
     refs.plan.set(blocking ? 'Fix the settings marked in red to start.' : auto ? autoPlanText() : r ? planText(r) : '',
       { hidden: busy || state.resumable || !r, hot: confirming, bad: blocking });
-    refs.main.textContent = state.running ? 'Stop' : state.resumable ? 'Resume' : confirming ? 'Confirm start' : 'Start';
-    refs.main.disabled = !state.running && (state.active || !r || (!state.resumable && blocking));
-    refs.alt.hidden = !confirming && (state.running || !(state.resumable || state.stats.cycles));
+    setText(refs.main, state.running ? 'Stop' : state.resumable ? 'Resume' : confirming ? 'Confirm start' : 'Start');
+    setProp(refs.main, 'disabled', !state.running && (state.active || !r || (!state.resumable && blocking)));
+    setHidden(refs.alt, !confirming && (state.running || !(state.resumable || state.stats.cycles)));
     const arming = !confirming && Date.now() < discardUntil;
-    refs.alt.textContent = confirming ? 'Cancel' : arming ? 'Click again to confirm' : state.resumable ? 'Discard run' : 'Clear stats';
-    refs.alt.classList.toggle('danger', !confirming && (state.resumable || arming));
-    refs.alt.classList.toggle('armed', arming);
+    setText(refs.alt, confirming ? 'Cancel' : arming ? 'Click again to confirm' : state.resumable ? 'Discard run' : 'Clear stats');
+    if (refs.alt.classList.contains('danger') !== (!confirming && (state.resumable || arming))) refs.alt.classList.toggle('danger', !confirming && (state.resumable || arming));
+    if (refs.alt.classList.contains('armed') !== arming) refs.alt.classList.toggle('armed', arming);
   }
 
-  const onResize = () => P?.place();
+  const onResize = () => { if (!resizeRaf && P?.el.isConnected) resizeRaf = requestAnimationFrame(() => { resizeRaf = 0; P?.place(); }); };
 
   function renderPanel(r, rt) {
     const t = tone();
-    K.setTone(P.dot, t);
-    refs.badge.textContent = isAuto() ? 'Auto' : bld().name;
-    refs.badge.className = 'idc-badge' + (state.running ? ' live' : '');
-    if (!r) {
-      refs.hero.set('—', '', 0); refs.rows.set([]);
-      refs.state.set(t, 'Waiting for the game to load…');
-    } else {
-      const hasTarget = Number.isFinite(cfg.targetCd);
-      refs.hero.set(fmt(r.cd), hasTarget ? `of ${fmt(cfg.targetCd)}` : (state.stats.built ? `+${fmt(state.stats.built)} farmed` : 'no target'),
-        hasTarget ? Math.min(100, (r.cd / cfg.targetCd) * 100) : 0);
-      refs.rows.set(isAuto() ? autoRows() : [
-        ['Money', `$${fmt(r.money)}`],
-        ['Floor', `$${fmt(r.moneyFloor)}`],
-        ['Next batch', r.nextBatch ? `${r.nextBatch} ${bld().plural} · $${fmt(r.nextBatchCost)}` : 'none affordable'],
-        ['Free acres', `${r.freeAcres} of ${r.acresOwned} (${cfg.reserveAcres} spare)`],
-        ['Cycles', `${fmt(state.stats.cycles)}${state.stats.built ? ` · +${fmt(state.stats.built)} CD` : ''}`],
-        ['Net cost', state.stats.built ? `$${perCd()} / CD` : '—'],
-        ['Rate', rt.cdh15 ?? rt.cdhAll ? `${fmtRate(fmt, rt.cdh15 ?? rt.cdhAll)} CD/h` : '—'],
-        [`ETA ${fmt(rt.target)}`, etaText(rt)],
-      ]);
-      refs.state.set(t, cap(stateText()));
+    setText(refs.badge, isAuto() ? 'Auto' : bld().name);
+    setClass(refs.badge, 'idc-badge' + (state.running ? ' live' : ''));
+    if ((ui.tab || 'status') === 'status') {
+      if (!r) {
+        refs.hero.set('—', '', 0); refs.rows.set([]);
+        refs.state.set(t, 'Waiting for the game to load…');
+      } else {
+        const hasTarget = Number.isFinite(cfg.targetCd);
+        refs.hero.set(fmt(r.cd), hasTarget ? `of ${fmt(cfg.targetCd)}` : (state.stats.built ? `+${fmt(state.stats.built)} farmed` : 'no target'),
+          hasTarget ? Math.min(100, (r.cd / cfg.targetCd) * 100) : 0);
+        refs.rows.set(isAuto() ? autoRows() : [
+          ['Money', `$${fmt(r.money)}`],
+          ['Floor', `$${fmt(r.moneyFloor)}`],
+          ['Next batch', r.nextBatch ? `${r.nextBatch} ${bld().plural} · $${fmt(r.nextBatchCost)}` : 'none affordable'],
+          ['Free acres', `${r.freeAcres} of ${r.acresOwned} (${cfg.reserveAcres} spare)`],
+          ['Cycles', `${fmt(state.stats.cycles)}${state.stats.built ? ` · +${fmt(state.stats.built)} CD` : ''}`],
+          ['Net cost', state.stats.built ? `$${perCd()} / CD` : '—'],
+          ['Rate', rt.cdh15 ?? rt.cdhAll ? `${fmtRate(fmt, rt.cdh15 ?? rt.cdhAll)} CD/h` : '—'],
+          [`ETA ${fmt(rt.target)}`, etaText(rt)],
+        ]);
+        refs.state.set(t, cap(stateText()));
+      }
     }
     renderForm(r);
     K.syncLog(P, ui, refs.logv);
   }
 
   function render() {
+    const open = !!P?.el.isConnected, expanded = open && !ui.min;
     const r = read();
-    const rt = rates(r);
+    const rt = expanded || state.running ? rates(r) : null;
     const t = tone();
-    chrome?.setPill(!state.running ? 'Paused' : t === 'wait' ? 'Waiting' : (rt.etaH != null && !rt.capped ? fmtH(rt.etaH) : 'On'), t, !state.running && !state.resumable);
+    chrome?.setPill(!state.running ? 'Paused' : t === 'wait' ? 'Waiting' : (rt?.etaH != null && !rt.capped ? fmtH(rt.etaH) : 'On'), t, !state.running && !state.resumable);
     chrome?.setChip(r ? `${fmt(r.cd)} CD` : 'CD Farm', t, `CD Farm · ${cap(stateText())}`);
-    const open = !!P?.el.isConnected;
     chrome?.setOpen(open);
-    if (open) renderPanel(r, rt);
+    if (open) K.setTone(P.dot, t);
+    if (expanded) renderPanel(r, rt);
   }
 
   function panel(show = true, opts = {}) {
     if (show) { if (!P) buildPanel(); P.mount(opts); } else P?.unmount();
     ui.open = !!show; saveUi();
-    render();
+    if (timer?.trigger) timer.trigger(); else render();
   }
 
   function mountUi() {
@@ -311,13 +333,14 @@ export function createCdFarmUi({ core, W, ctx, actions }) {
     });
     if (!ui.dryRunSwitch && !state.running && !state.active) cfg.dryRun = false;
     chrome.mount();
-    timer = setInterval(render, 1000);
+    timer = K.uiLoop ? K.uiLoop(render, { activeMs: 1000, idleMs: 4000, isActive: () => !!P?.el.isConnected && !ui.min }) : { t: setInterval(render, 1000), stop() { clearInterval(this.t); } };
     if (ui.open) panel(true); else render();
     addEventListener('resize', onResize);
   }
 
   function unmountUi() {
-    clearInterval(timer); timer = null;
+    timer?.stop?.(); timer = null;
+    if (resizeRaf) { cancelAnimationFrame(resizeRaf); resizeRaf = 0; }
     P?.unmount(); chrome?.unmount();
     P = chrome = null;
     removeEventListener('resize', onResize);

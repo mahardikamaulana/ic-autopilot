@@ -54,7 +54,7 @@ export function createAutoModules(core, mwArg) {
   const movable = (d) => KNOWN.has(d.kind);
   const pctOf = (d, k) => (d?.quirks ?? []).filter((q) => q?.kind === k).reduce((a, q) => a + (k === 'Insightful' ? q.pct ?? 0 : 1), 0);
 
-  function achievementLayout(st, groups, pool, def) {
+  function* achievementLayoutGen(st, groups, pool, def) {
     const unlocked = core.achievements?.unlockedSet?.(st) ?? new Set();
     if (!unlocked.has(21)) {
       const isSpec = (id, b) => (def(id)?.quirks ?? []).some((q) => q?.kind === 'Specialist' && Number(q.building) === Number(b));
@@ -81,23 +81,31 @@ export function createAutoModules(core, mwArg) {
           triedFixed.add(fKey);
           const placed = { ...g.fixed }, used = new Set(Object.values(g.fixed));
           let visits = 0, solved = null;
-          const dfs = (idx) => {
+          function* dfs(idx) {
             if (solved || ++visits > 5000) return;
+            if ((visits & 63) === 0) yield;
             if (idx === g.open.length) { solved = Object.fromEntries(g.open.map((c) => [c, placed[c]])); return; }
             const cell = g.open[idx];
             for (const id of sideCands) {
               if (used.has(id)) continue;
               placed[cell] = id;
-              if (edgesOk(placed)) { used.add(id); dfs(idx + 1); used.delete(id); if (solved) return; }
+              if (edgesOk(placed)) { used.add(id); yield* dfs(idx + 1); used.delete(id); if (solved) return; }
               delete placed[cell];
             }
-          };
-          dfs(0);
+          }
+          yield* dfs(0);
           if (solved) return { achId: 29, group: g, cells: solved };
         }
       }
     }
     return null;
+  }
+  function achievementLayout(st, groups, pool, def) {
+    const gen = achievementLayoutGen(st, groups, pool, def);
+    for (;;) {
+      const res = gen.next();
+      if (res.done) return res.value;
+    }
   }
 
   /** @returns {Generator<void, any, void>} */
@@ -129,10 +137,15 @@ export function createAutoModules(core, mwArg) {
     const worth = (list, mult = (/** @type {any} */ _id) => 1) => (list ?? []).reduce((a, x) => a + x.amount * (items.get(x.item) ?? 0) * mult(x.item), 0);
     const sumQ = (layout, k) => Object.values(layout).reduce((a, id) => a + pctOf(def(id), k), 0);
     const projects = Object.values(st.mfg_research ?? {}).filter((x) => x && COST[x.tier] != null);
-    const projTicks = (product) => {
-      const ts = (catalog.recipes ?? []).filter((r) => r.inputs?.length && r.outputs?.some((o) => o.item === product)).map((r) => r.ticks);
-      return Math.min(86400, Math.max(7200, (ts.length ? Math.min(...ts) : 240) * 4));
-    };
+    const minProdTicks = new Map();
+    for (const r of catalog.recipes ?? []) {
+      if (!(r.inputs?.length > 0 && r.ticks > 0)) continue;
+      for (const o of r.outputs ?? []) {
+        const prev = minProdTicks.get(o.item);
+        if (prev === undefined || r.ticks < prev) minProdTicks.set(o.item, r.ticks);
+      }
+    }
+    const projTicks = (product) => Math.min(86400, Math.max(7200, (minProdTicks.get(product) ?? 240) * 4));
     const labsOwned = Object.values(st.groups ?? {}).filter(isLab).reduce((a, g) => a + g.count, 0) + Object.values(st.building_pool ?? {}).reduce((a, p) => a + Object.entries(p ?? {}).filter(([b]) => bName.get(Number(b)) === 'Manufacturing Lab').reduce((s, [, n]) => s + n, 0), 0);
     const mdSaved = (bonus0, bonus1) => projects.reduce((a, p) => {
       const f = p.context ?? 0, s0 = succ(p.tier, f, bonus0), s1 = succ(p.tier, f, bonus1);
@@ -370,7 +383,7 @@ export function createAutoModules(core, mwArg) {
       return cur;
     }
 
-    function bestExact(g, ids, start, overBudget) {
+    function* bestExactGen(g, ids, start, overBudget) {
       if (!ids.length) return { v: 0, cells: {} };
       let top = start ?? null;
       const curCells = Object.fromEntries(Object.entries(g.cur).filter(([, m]) => ids.includes(m)));
@@ -389,15 +402,21 @@ export function createAutoModules(core, mwArg) {
       if (overBudget) return polish2opt(g, top ?? placeSimple(g, ids));
       const sym = g.open.length === 6 && !anyPos(g, ids);
       const cells = {}, used = new Uint8Array(g.open.length);
-      const pick = (i) => {
+      let leafCount = 0, timedOut = false;
+      function* pick(i) {
+        if (timedOut) return;
         if (i === ids.length) {
           const v = val(g, { ...g.fixed, ...cells });
           if (!top || v > top.v + 1e-9) top = { v, cells: { ...cells } };
+          if ((++leafCount & 31) === 0) {
+            if (clock() - tStart > budgetMs) { timedOut = true; return; }
+            yield;
+          }
           return;
         }
         if (sym && i === 0) {
           used[0] = 1; cells[g.open[0]] = ids[0];
-          pick(1);
+          yield* pick(1);
           delete cells[g.open[0]]; used[0] = 0;
           return;
         }
@@ -405,11 +424,12 @@ export function createAutoModules(core, mwArg) {
         for (let j = 0; j < maxJ; j++) {
           if (used[j]) continue;
           used[j] = 1; cells[g.open[j]] = ids[i];
-          pick(i + 1);
+          yield* pick(i + 1);
           delete cells[g.open[j]]; used[j] = 0;
+          if (timedOut) return;
         }
-      };
-      if (ids.length <= g.open.length) pick(0);
+      }
+      if (ids.length <= g.open.length) yield* pick(0);
       return top ?? { v: -Infinity, cells: {} };
     }
 
@@ -419,7 +439,16 @@ export function createAutoModules(core, mwArg) {
       const p = polish2opt(groups[gi], r);
       lays[gi] = p.cells; gv[gi] = p.v; gc[gi] = Object.keys(p.cells).length;
     };
-    const soloScore = new Map(pool.map((m) => [m, Math.max(0, ...groups.map((g) => evalSolo(g, m).v))]));
+    const soloScore = new Map();
+    for (const m of pool) {
+      let bestS = 0;
+      for (let gi = 0; gi < groups.length; gi++) {
+        const sv = evalSolo(groups[gi], m).v;
+        if (sv > bestS) bestS = sv;
+      }
+      soloScore.set(m, bestS);
+      yield;
+    }
     const orderedPool = [...pool].sort((a, b) => soloScore.get(b) - soloScore.get(a) || a - b);
 
     for (const m of orderedPool) {
@@ -445,6 +474,10 @@ export function createAutoModules(core, mwArg) {
         let bestD = 1e-6, act = null;
         if (a >= 0 && dirty.has(a) && da > bestD) { bestD = da; act = { k: 'r', a, remA }; }
         for (let b = 0; b < groups.length; b++) {
+          if ((b & 3) === 3) {
+            if (clock() - tStart > budgetMs) break;
+            yield;
+          }
           if (b === a) continue;
           if (!dirty.has(a) && !dirty.has(b)) continue;
           if (gc[b] < groups[b].open.length) {
@@ -478,7 +511,7 @@ export function createAutoModules(core, mwArg) {
     for (let gi = 0; gi < groups.length; gi++) {
       yield;
       const g = groups[gi], s = Object.values(lays[gi]);
-      const b = bestExact(g, s, { v: gv[gi], cells: lays[gi] }, clock() - tStart > budgetMs);
+      const b = yield* bestExactGen(g, s, { v: gv[gi], cells: lays[gi] }, clock() - tStart > budgetMs);
       const nowL = { ...g.fixed, ...g.cur }, nowV = val(g, nowL);
       const sameSet = s.length === Object.keys(g.cur).length && s.every((m) => Object.values(g.cur).includes(m));
       const cells = sameSet && b.v - nowV < margin * Math.abs(nowV) ? g.cur : b.cells;
@@ -487,7 +520,7 @@ export function createAutoModules(core, mwArg) {
       rows.push({ group: g.id, name: g.name, now: pn.u, best: pb.u, nowM: pn.m, bestM: pb.m });
       cur += pn.u; top += pb.u; curM += pn.m; topM += pb.m;
     }
-    const achPlan = achievements && st.achievements != null ? achievementLayout(st, groups, pool, def) : null;
+    const achPlan = achievements && st.achievements != null ? yield* achievementLayoutGen(st, groups, pool, def) : null;
     const adopt = !!achPlan || (top - cur > 1e-6 && top - cur >= margin * Math.abs(cur)) || (top - cur > -1e-6 && topM - curM > 1e-6);
     const target = Object.fromEntries(groups.map((g) => [g.id, { ...g.fixed, ...(achPlan ? (g.id === achPlan.group.id ? achPlan.cells : g.cur) : adopt ? bestCells[g.id] : g.cur) }]));
     const where = new Map();
@@ -572,7 +605,7 @@ export function createAutoModules(core, mwArg) {
     for (;;) {
       const res = gen.next();
       if (res.done) return res.value;
-      if (clock() - sliceAt >= 16) {
+      if (clock() - sliceAt >= 12) {
         await new Promise((r) => setTimeout(r, 0));
         if (unloaded) return null;
         sliceAt = clock();
@@ -595,27 +628,32 @@ export function createAutoModules(core, mwArg) {
     : isRemoveStep(s) ? same(cellOf(st, s), s.module)
     : cellOf(st, s) == null && freeModules(st).some((d) => same(d.id, s.module)));
 
-  let unloaded = false, busy = false, loopTimer = null, job = null, fails = 0, retryAt = 0, lastSig = '', lastAt = 0;
+  let unloaded = false, busy = false, loopTimer = null, job = null, fails = 0, retryAt = 0, lastSig = '', lastAt = 0, uiRev = 1;
   const info = { note: 'Starting', cur: null, best: null, moves: [] };
   const log = [];
-  const note = (kind, text) => { core.ledger.add(TAG, kind, text); log.push(new Date().toLocaleTimeString() + ' ' + text); if (log.length > 12) log.shift(); };
+  const note = (kind, text) => { core.ledger.add(TAG, kind, text); log.push(new Date().toLocaleTimeString() + ' ' + text); if (log.length > 12) log.shift(); uiRev++; };
   function read(fresh = false) {
     const { ws, st, catalog, engine } = core.walk(fresh);
     if (!st || !catalog) return null;
     return { ws, st, catalog, engine, wsOpen: ws?.readyState === 1, mutTick: st.ssi?.last_user_mutation_tick ?? 0 };
   }
   const midMove = () => !!job && job.steps.some((s) => (s.msg.type === 'InstallModule' || s.msg.type === 'InstallFleetModule') && job.removed.has(s.module));
-  const sigOf = (st) => JSON.stringify([
-    Object.entries(st.groups ?? {}).map(([id, g]) => [id, g.count, g.recipe, g.paused, g.modules]),
-    Object.entries(st.module_defs ?? {}).map(([id, d]) => [id, d?.sides]),
-    st.fleet_modules,
-    st.fleet_speed,
-    st.hq?.nodes,
-    st.achievements,
-    (st.items?.[INSPIRATION_ITEM] ?? 0) >= TUNE_INSP_COST,
-    sealStock(st) >= TUNE_SEAL_COST,
-    (st.shipments ?? []).filter((s) => (s.trucks ?? 0) > 0).map((s) => [s.from_region ?? s.region ?? 0, s.corp_region ?? 0, s.trucks, s.transit]),
-  ]);
+  function sigOf(st) {
+    let s = '';
+    for (const [id, g] of Object.entries(st.groups ?? {})) {
+      s += 'g' + id + ':' + g.count + ',' + g.recipe + ',' + (g.paused ? 1 : 0);
+      if (g.modules) for (const [c, m] of Object.entries(g.modules)) s += ';' + c + '=' + modId(m);
+      s += '|';
+    }
+    for (const [id, d] of Object.entries(st.module_defs ?? {})) s += 'd' + id + ':' + (d?.sides ?? '') + '|';
+    if (st.fleet_modules) s += 'f:' + st.fleet_modules.join(',') + '|';
+    s += 'fs:' + (st.fleet_speed ?? '') + '|';
+    if (st.hq?.nodes) for (const [k, v] of Object.entries(st.hq.nodes)) s += 'h' + k + ':' + v + ',';
+    if (Array.isArray(st.achievements)) s += 'a:' + st.achievements.join(',');
+    s += '|i:' + ((st.items?.[INSPIRATION_ITEM] ?? 0) >= TUNE_INSP_COST) + ',' + (sealStock(st) >= TUNE_SEAL_COST);
+    for (const sh of st.shipments ?? []) if ((sh.trucks ?? 0) > 0) s += '|s:' + (sh.from_region ?? sh.region ?? 0) + ',' + (sh.corp_region ?? 0) + ',' + sh.trucks + ',' + sh.transit;
+    return s;
+  }
 
   async function step(now = Date.now()) {
     if (busy || unloaded) return;
@@ -673,7 +711,7 @@ export function createAutoModules(core, mwArg) {
       info.moves = job ? info.moves : [];
       info.note = job ? (conf.on ? '' : 'Finishing the move in progress, then off') : info.note;
     } catch (e) { console.error('[autoModules]', e); }
-    finally { busy = false; render(); ensureLoop(); }
+    finally { busy = false; uiRev++; render(); ensureLoop(); }
   }
 
   function ensureLoop() {
@@ -686,7 +724,7 @@ export function createAutoModules(core, mwArg) {
     on = !!on;
     if (conf.on === on) return on;
     conf.on = on; save();
-    lastSig = '';
+    lastSig = ''; uiRev++;
     note('info', 'Auto modules ' + (on ? 'on' : midMove() ? 'off after the move in progress' : 'off'));
     ensureLoop(); render();
     return on;
@@ -695,7 +733,7 @@ export function createAutoModules(core, mwArg) {
     on = !!on;
     if (conf.fleet === on) return on;
     conf.fleet = on; save();
-    lastSig = '';
+    lastSig = ''; uiRev++;
     note('info', 'Include fleet ' + (on ? 'on' : 'off'));
     ensureLoop(); render();
     return on;
@@ -704,7 +742,7 @@ export function createAutoModules(core, mwArg) {
     on = !!on;
     if (conf.tuneResonator === on) return on;
     conf.tuneResonator = on; save();
-    lastSig = '';
+    lastSig = ''; uiRev++;
     note('info', 'Tune Resonator ' + (on ? 'on' : 'off'));
     ensureLoop(); render();
     return on;
@@ -721,14 +759,15 @@ export function createAutoModules(core, mwArg) {
     '.am-sw input:focus-visible+.am-track{outline:2px solid var(--accent,#5b8def);outline-offset:2px}' +
     '.am-list{margin:6px 0 0;padding-left:18px}.am-muted{color:var(--muted,#808086)}' +
     '@media (prefers-reduced-motion:reduce){.am-track,.am-track::after{transition:none}}';
-  let styleEl = null, domOff = null, box = null, mounted = false, uiSig = '';
+  let styleEl = null, domOff = null, box = null, mounted = false, lastUiRev = -1;
+  const setText = (el, t) => { if (el.textContent !== t) el.textContent = t; };
   function modulesPanel() {
     for (const hd of document.querySelectorAll('section.panel > .panel-head')) if (hd.querySelector(':scope > h2')?.textContent.trim() === 'Modules') return hd.parentElement;
     return null;
   }
   function inject() {
-    if (!HAS_DOM || unloaded || !mounted) return;
-    const panel = modulesPanel();
+    if (!HAS_DOM || unloaded || !mounted || core.ui.isHidden?.()) return;
+    const panel = box?.isConnected ? box.parentElement : modulesPanel();
     if (!panel) { box?.remove(); return; }
     const head = panel.querySelector(':scope > .panel-head');
     if (!box) {
@@ -742,18 +781,17 @@ export function createAutoModules(core, mwArg) {
           h('label', { class: 'am-opt', title: 'Automatically tune a tunable Harmonic Resonator (1,500 Inspiration + 1 Manifest Seal) when another color gives more couplings' }, tuneIn, h('span', {}, 'Tune Resonator')),
           h('span', { class: 'am-val', 'data-am': 'val' })),
         h('div', { class: 'am-muted', 'data-am': 'note', 'aria-live': 'polite' }), h('ul', { class: 'am-list', 'data-am': 'moves' }), h('ul', { class: 'am-list am-muted', 'data-am': 'log' }));
-      uiSig = '';
+      lastUiRev = -1;
     }
-    if (box.previousElementSibling !== head) head.after(box);
-    const sig = JSON.stringify([conf.on, conf.fleet, conf.tuneResonator, info, log]);
-    if (sig === uiSig) return;
-    uiSig = sig;
-    box.querySelector('input[role="switch"]').checked = conf.on;
-    box.querySelector('[data-am="fleet"]').checked = conf.fleet;
-    box.querySelector('[data-am="tune"]').checked = conf.tuneResonator;
-    box.querySelector('[data-am="val"]').textContent = info.cur != null ? 'Modules add ' + usd(info.cur) + '/h now · best ' + usd(info.best) + '/h' + (info.bestM ? ' (MD ' + info.curM.toFixed(0) + ' → ' + info.bestM.toFixed(0) + '/h, tie-break only)' : '') : '';
-    const nt = box.querySelector('[data-am="note"]');
-    nt.textContent = info.note || ''; nt.hidden = !info.note;
+    if (box.previousElementSibling !== head) { head.after(box); lastUiRev = -1; }
+    if (uiRev === lastUiRev) return;
+    lastUiRev = uiRev;
+    const sw = box.querySelector('input[role="switch"]'); if (sw.checked !== conf.on) sw.checked = conf.on;
+    const fl = box.querySelector('[data-am="fleet"]'); if (fl.checked !== conf.fleet) fl.checked = conf.fleet;
+    const tn = box.querySelector('[data-am="tune"]'); if (tn.checked !== conf.tuneResonator) tn.checked = conf.tuneResonator;
+    setText(box.querySelector('[data-am="val"]'), info.cur != null ? 'Modules add ' + usd(info.cur) + '/h now · best ' + usd(info.best) + '/h' + (info.bestM ? ' (MD ' + info.curM.toFixed(0) + ' → ' + info.bestM.toFixed(0) + '/h, tie-break only)' : '') : '');
+    const nt = box.querySelector('[data-am="note"]'), ntTxt = info.note || '';
+    setText(nt, ntTxt); if (nt.hidden !== !ntTxt) nt.hidden = !ntTxt;
     box.querySelector('[data-am="moves"]').replaceChildren(...info.moves.map((m) => h('li', {}, m.text + ' · ' + m.why)));
     box.querySelector('[data-am="log"]').replaceChildren(...log.slice(-6).map((l) => h('li', {}, l)));
   }

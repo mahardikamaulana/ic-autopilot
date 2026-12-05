@@ -157,9 +157,13 @@ export function createAutoWithdraw(core) {
   const status = () => listJobs().map((j) => nameOf(read(), j.item) + ' @ ' + regionName(j.region) + ': ' + num(j.moved) + ' withdrawn, ' + j.status);
 
   const h = core.h;
-  let styleEl = null, obs = null, passTimer = 0, tickTimer = 0, mounted = false;
+  let styleEl = null, obs = null, passTimer = 0, tickTimer = null, mounted = false, fkName = null;
   const CSS = '.aw-btn{margin-right:6px}.aw-btn.on::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:#3fb950;margin-right:6px;vertical-align:middle}.aw-jobs{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;margin-top:.4rem;font-size:.85rem}.aw-job{display:inline-flex;align-items:center;gap:.35rem}';
-  const ctxRegion = (el) => { const k = Object.keys(el).find((x) => x.startsWith('__reactFiber$')); for (let f = k && el[k]; f; f = f.return) { const v = f.memoizedProps?.value; if (v && typeof v.setRegion === 'function' && Number.isInteger(v.region)) return v.region; } return null; };
+  const ctxRegion = (el) => {
+    if (!fkName || !(fkName in el)) fkName = Object.keys(el).find((x) => x.startsWith('__reactFiber$')) || null;
+    for (let f = fkName && el[fkName]; f; f = f.return) { const v = f.memoizedProps?.value; if (v && typeof v.setRegion === 'function' && Number.isInteger(v.region)) return v.region; }
+    return null;
+  };
   const uiRegion = (el) => { const c = el && ctxRegion(el); if (c != null) return c; const n = Number(store?.getItem('idlecorp.region')); return Number.isInteger(n) && n >= 0 && n < 4 ? n : 0; };
 
   let stripSig = '';
@@ -187,7 +191,7 @@ export function createAutoWithdraw(core) {
   }
 
   function inject() {
-    if (!HAS_DOM || unloaded) return;
+    if (!HAS_DOM || unloaded || core.ui.isHidden?.()) return;
     injectStrip();
     let region = null;
     for (const td of document.querySelectorAll('td.lift-wide')) {
@@ -206,28 +210,34 @@ export function createAutoWithdraw(core) {
         });
         td.insertBefore(btn, withdraw);
       }
-      btn.dataset.region = String(region); btn.dataset.item = String(item);
+      const sr = String(region), si = String(item);
+      if (btn.dataset.region !== sr) btn.dataset.region = sr;
+      if (btn.dataset.item !== si) btn.dataset.item = si;
       const job = jobs.get(keyOf(region, item));
-      btn.classList.toggle('on', !!job);
-      btn.setAttribute('aria-pressed', String(!!job));
+      const on = !!job, sOn = String(on);
+      if (btn.classList.contains('on') !== on) btn.classList.toggle('on', on);
+      if (btn.getAttribute('aria-pressed') !== sOn) btn.setAttribute('aria-pressed', sOn);
       const t = job ? 'Auto withdraw is on: ' + job.status + ' (' + num(job.moved) + ' withdrawn). Click to stop.'
         : 'Withdraw this item automatically: every time the courier is free, until you stop it';
       if (btn.title !== t) btn.title = t;
     }
   }
-  const renderAll = () => { if (mounted && !unloaded) { clearTimeout(passTimer); passTimer = setTimeout(inject, 60); } };
+  const hasTarget = () => !!document.querySelector('td.lift-wide, .exchange-head');
+  const flushPass = () => { if (mounted && !unloaded) { if (tickTimer?.trigger) tickTimer.trigger(); else inject(); } };
+  const renderAll = () => { if (mounted && !unloaded) { clearTimeout(passTimer); passTimer = setTimeout(flushPass, 60); } };
   function mountUi() {
     mounted = true;
     styleEl = h('style', { id: 'aw-style' }, CSS);
     document.head.append(styleEl);
     obs = core.ui.onDom(renderAll);
-    tickTimer = setInterval(inject, 1000);
-    inject();
+    tickTimer = core.ui.uiLoop ? core.ui.uiLoop(inject, { activeMs: 1200, idleMs: 0, isActive: hasTarget }) : { trigger: inject, stop() {} };
+    tickTimer.trigger();
   }
   function unmountUi() {
     mounted = false;
     obs?.(); obs = null;
-    clearInterval(tickTimer); clearTimeout(passTimer);
+    tickTimer?.stop?.(); tickTimer = null;
+    clearTimeout(passTimer);
     styleEl?.remove(); styleEl = null;
     document.querySelectorAll('.aw-btn, .aw-jobs').forEach((b) => b.remove());
   }

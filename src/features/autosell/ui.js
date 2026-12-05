@@ -2,8 +2,12 @@
 export function createAutoSellUi({ core, hasDom, jobsApi }) {
   const { h, regionName, toInt } = core;
   const { jobs, state, usd, num, profitTxt, itemOf, nameOf, loadOf, unitCost, profitOf, estProfitOf, read, start, stop } = jobsApi;
-  const fiberKey = (el) => { const k = Object.keys(el).find((x) => x.startsWith('__reactFiber$')); return k ? el[k]?.key : null; };
-  let styleEl = null, modal = null, panelEl = null, panelSig = '', obs = null, passTimer = 0, tickTimer = 0, mounted = false;
+  let fkName = null;
+  const fiberKey = (el) => {
+    if (!fkName || !(fkName in el)) fkName = Object.keys(el).find((x) => x.startsWith('__reactFiber$')) || null;
+    return fkName ? el[fkName]?.key : null;
+  };
+  let styleEl = null, modal = null, panelEl = null, panelSig = '', obs = null, passTimer = 0, tickTimer = null, mounted = false;
 
   const CSS = '.as-btn{margin-right:6px}.as-btn.on::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:#3fb950;margin-right:6px;vertical-align:middle}' +
     '.as-modal .as-note{margin-top:6px}.as-modal input[type=number]:disabled{opacity:.5}.as-neg{color:#f85149}.as-panel tfoot td{font-weight:600}';
@@ -13,8 +17,9 @@ export function createAutoSellUi({ core, hasDom, jobsApi }) {
     return Number.isFinite(id) && tr.querySelector('.side-pill.bid') ? id : null;
   }
   function inject() {
-    if (!hasDom || state.unloaded) return;
-    for (const tr of document.querySelectorAll('.market-table tbody tr')) {
+    if (!hasDom || state.unloaded || core.ui.isHidden?.()) return;
+    const rows = document.querySelectorAll('.market-table tbody tr');
+    for (const tr of rows) {
       const id = dealRow(tr);
       let btn = /** @type {HTMLButtonElement | null} */ (tr.querySelector('.as-btn'));
       if (id == null) { btn?.remove(); continue; }
@@ -25,9 +30,10 @@ export function createAutoSellUi({ core, hasDom, jobsApi }) {
         btn.addEventListener('click', (e) => { e.stopPropagation(); openMenu(+btn.dataset.deal, btn); });
         td.insertBefore(btn, td.firstChild);
       }
-      btn.dataset.deal = String(id);
+      const sid = String(id);
+      if (btn.dataset.deal !== sid) btn.dataset.deal = sid;
       const on = jobs.has(id);
-      btn.classList.toggle('on', on);
+      if (btn.classList.contains('on') !== on) btn.classList.toggle('on', on);
       const t = on ? 'Auto ship is running on this bid: click to edit or stop' : 'Sell this bid automatically: ships again every time the courier is free';
       if (btn.title !== t) btn.title = t;
     }
@@ -185,19 +191,22 @@ export function createAutoSellUi({ core, hasDom, jobsApi }) {
     (untilStopped.checked ? keep : total).focus();
   }
 
-  const renderAll = () => { if (mounted && !state.unloaded) { clearTimeout(passTimer); passTimer = setTimeout(inject, 60); } };
+  const hasTarget = () => !!(panelEl?.isConnected || document.querySelector('.market-table'));
+  const flushPass = () => { if (mounted && !state.unloaded) { if (tickTimer?.trigger) tickTimer.trigger(); else inject(); } };
+  const renderAll = () => { if (mounted && !state.unloaded) { clearTimeout(passTimer); passTimer = setTimeout(flushPass, 60); } };
   function mountUi() {
     mounted = true;
     styleEl = h('style', { id: 'as-style' }, CSS);
     document.head.append(styleEl);
     obs = core.ui.onDom(renderAll);
-    tickTimer = setInterval(inject, 1000);
-    inject();
+    tickTimer = core.ui.uiLoop ? core.ui.uiLoop(inject, { activeMs: 1200, idleMs: 0, isActive: hasTarget }) : { trigger: inject, stop() {} };
+    tickTimer.trigger();
   }
   function unmountUi() {
     mounted = false;
     obs?.(); obs = null;
-    clearInterval(tickTimer); clearTimeout(passTimer);
+    tickTimer?.stop?.(); tickTimer = null;
+    clearTimeout(passTimer);
     closeMenu(false);
     styleEl?.remove(); panelEl?.remove(); styleEl = panelEl = null;
     if (typeof document !== 'undefined' && document.querySelectorAll) document.querySelectorAll('.as-btn').forEach((b) => b.remove());

@@ -16,7 +16,7 @@ export function createCdFarm(core) {
   }
 
   const ctx = createCdFarmState({ core, KEY });
-  const { BUILDINGS, isBuilding, cfg, state, isAuto, farmId, bld, pickRegionNow, cheaperId, save, load, read, mustRead, readPool, sample, rates, status } = ctx;
+  const { BUILDINGS, isBuilding, cfg, state, isAuto, farmId, bld, pickRegionNow, cheaperId, save, flushSave, load, read, mustRead, readPool, sample, rates, status } = ctx;
   const fmt = core.ui.fmt;
   const cyc = createCdFarmCycle({ core, W, ctx });
   let ui = null;
@@ -88,7 +88,7 @@ export function createCdFarm(core) {
         cyc.resetRunVars();
       }
       state.resumable = false; began = true;
-      save(); render();
+      save(true); render();
 
       if (isResume) {
         await cyc.reconcile();
@@ -121,7 +121,7 @@ export function createCdFarm(core) {
       if (state.restoreCfg) { Object.assign(cfg, state.restoreCfg); state.restoreCfg = null; }
       cyc.releaseOthers('CD Farm');
     }
-    save();
+    save(true);
     console.log(`[cdFarm] stopped: ${state.stopReason}`);
     core.ledger.add('CD', /^error/.test(state.stopReason) ? 'fail' : 'info', `stopped: ${state.stopReason} (${state.stats.cycles} cycles, +${state.stats.built} CD)${state.stats.by ? ' · ' + state.stats.by : ''}`);
     if (/^error/.test(state.stopReason) || (!state.stats.by && state.stopReason !== 'stopped by user')) core.notify('CD', 'CD Farm stopped', state.stopReason);
@@ -136,12 +136,12 @@ export function createCdFarm(core) {
       if ((isAuto() || cfg.building === 'auto') && cfg.autoStart) { cfg.autoStart = false; core.ledger.add('CD', 'info', 'Auto switched off because you stopped it'); }
     }
     state.running = false;
-    save();
+    save(true);
   }
 
   function pauseAuto() {
     if (cfg.building !== 'auto' || !cfg.autoStart) return false;
-    cfg.autoStart = false; save(); render();
+    cfg.autoStart = false; save(true); render();
     core.ledger.add('CD', 'info', 'Auto switched off (stop all)');
     return true;
   }
@@ -151,7 +151,7 @@ export function createCdFarm(core) {
     try { localStorage.removeItem(KEY); } catch { }
     state.stats = freshStats(); state.resumable = false; state.stopReason = ''; state.inFlight = null;
     if (state.restoreCfg) { Object.assign(cfg, state.restoreCfg); state.restoreCfg = null; }
-    save(); render();
+    save(true); render();
   }
 
   const saved = load();
@@ -178,14 +178,14 @@ export function createCdFarm(core) {
     for (const [k, v] of Object.entries(o?.cfg ?? {})) {
       if (k in cfg && !RUN_ONLY.includes(k) && (k === 'building' ? isBuilding(v) : k === 'region' ? v === 'auto' || [0, 1, 2, 3].includes(v) : typeof v === typeof cfg[k] && !Number.isNaN(v)) && (k !== 'pace' || v in PACE) && (k !== 'land' || v === 'off' || v === 'plan') && (!['batch', 'maxTypes'].includes(k) || v >= 1)) { cfg[k] = v; applied.push(k); } else skipped.push(k);
     }
-    save(); render();
+    save(true); render();
     return { applied, skipped };
   }
   function resetCfg() {
     if (state.running || state.active) throw new Error('stop the CD Farm run first');
     if (state.resumable) throw new Error('discard or resume the interrupted CD Farm run first');
     for (const k of Object.keys(DEFAULTS)) if (!RUN_ONLY.includes(k)) cfg[k] = DEFAULTS[k];
-    save(); render();
+    save(true); render();
   }
 
   ui = createCdFarmUi({
@@ -193,6 +193,8 @@ export function createCdFarm(core) {
     actions: { start, resume, stop, reset, exportCfg, importCfg, resetCfg },
   });
 
+  const onPageHide = () => flushSave();
+  if (HAS_DOM && typeof addEventListener === 'function') addEventListener('pagehide', onPageHide);
   W.cdFarm = {
     read, status, start, resume, stop, reset, panel: ui.panel, rates, cfg, exportCfg, importCfg, resetCfg, pauseAuto,
     get running() { return state.running; },
@@ -222,7 +224,7 @@ export function createCdFarm(core) {
     get stats() { return state.stats; },
     get building() { return farmId(); },
     _debug: () => ({ ...core.sock, ws: undefined, attached: !!core.sock.ws, inFlight: state.inFlight, phase: state.phase, active: state.active }),
-    _unload: () => { state.unloaded = true; state.running = false; ctlTimer?.(); ctlTimer = null; ui.unmountUi(); },
+    _unload: () => { if (HAS_DOM && typeof removeEventListener === 'function') removeEventListener('pagehide', onPageHide); state.unloaded = true; state.running = false; ctlTimer?.(); ctlTimer = null; flushSave(); ui.unmountUi(); },
   };
 
   if (HAS_DOM) (async () => {

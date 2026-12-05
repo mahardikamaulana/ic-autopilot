@@ -12,22 +12,49 @@ export function parseAmount(s) {
 }
 
 export function createUiForm({ shell, ledgerApi, toast, state }) {
-  const { h, ICONS, group, field, row, inputBox, setModified, seg, confirmBtn, ensureStyle, createPanel, createChrome, createLogView, togglePanel, onDom } = shell;
+  const { h, ICONS, group, field, row, inputBox, setModified, seg, confirmBtn, ensureStyle, createPanel, createChrome, createLogView, togglePanel, onDom, isHidden, onVisibility, uiLoop } = shell;
   const setText = (el, t) => { if (el.textContent !== t) el.textContent = t; };
-  const setOn = (b, on) => { b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); };
-  function setMsg(el, m) { el.hidden = !m; el.className = 'idc-msg ' + (m?.level || ''); el.textContent = m?.text || ''; }
-  const setTone = (el, tone) => { el.className = 'idc-dot ' + tone; };
+  const setClass = (el, c) => { if (el.className !== c) el.className = c; };
+  const setHidden = (el, v) => { const b = !!v; if (el.hidden !== b) el.hidden = b; };
+  const setOn = (b, on) => { const f = !!on; if (b.classList.contains('on') !== f) { b.classList.toggle('on', f); b.setAttribute('aria-pressed', String(f)); } };
+  function setMsg(el, m) { setHidden(el, !m); setClass(el, 'idc-msg ' + (m?.level || '')); setText(el, m?.text || ''); }
+  const setTone = (el, tone) => setClass(el, 'idc-dot ' + tone);
 
   function hero(label) {
     const big = h('span', { class: 'idc-big' }), sub = h('span', { class: 'idc-label' }), bar = h('i'), lab = h('div', { class: 'idc-label' }, label);
+    let lastW = '';
     return {
       el: h('div', {}, lab, h('div', { class: 'idc-hero' }, big, sub), h('div', { class: 'idc-bar' }, bar)),
-      set(b, s, pct, l = label) { setText(lab, l); setText(big, b); setText(sub, s); bar.style.width = pct + '%'; },
+      set(b, s, pct, l = label) { setText(lab, l); setText(big, b); setText(sub, s); const w = pct + '%'; if (lastW !== w) { bar.style.width = w; lastW = w; } },
     };
   }
   function rowList() {
     const el = h('div', { class: 'idc-rows' });
-    return { el, set(pairs) { el.replaceChildren(...pairs.map(([k, v]) => row(k, v))); } };
+    const items = [];
+    return {
+      el,
+      set(pairs) {
+        if (pairs.some(([k, v]) => typeof k === 'object' || typeof v === 'object')) {
+          items.length = 0;
+          el.replaceChildren(...pairs.map(([k, v]) => row(k, v)));
+          return;
+        }
+        const n = pairs.length;
+        while (items.length > n) items.pop().el.remove();
+        for (let i = 0; i < n; i++) {
+          const ks = String(pairs[i][0]), vs = String(pairs[i][1]);
+          if (i < items.length) {
+            const it = items[i];
+            if (it.k !== ks) { it.kEl.textContent = ks; it.k = ks; }
+            if (it.v !== vs) { it.vEl.textContent = vs; it.v = vs; }
+          } else {
+            const kEl = h('span', {}, ks), vEl = h('span', {}, vs), rEl = h('div', { class: 'idc-row' }, kEl, vEl);
+            items.push({ el: rEl, kEl, vEl, k: ks, v: vs });
+            el.append(rEl);
+          }
+        }
+      },
+    };
   }
   function stateLine() {
     const dot = h('span', { class: 'idc-dot' }), text = h('span');
@@ -37,7 +64,7 @@ export function createUiForm({ shell, ledgerApi, toast, state }) {
     const text = h('span');
     const btn = h('button', { type: 'button', onclick: () => onButton?.() }, label);
     const el = h('div', { class: 'idc-note', hidden: true }, text, btn);
-    return { el, set(msg, showBtn = !!onButton, btnLabel) { el.hidden = !msg; setText(text, msg || ''); btn.hidden = !showBtn; if (btnLabel != null) setText(btn, btnLabel); } };
+    return { el, set(msg, showBtn = !!onButton, btnLabel) { setHidden(el, !msg); setText(text, msg || ''); setHidden(btn, !showBtn); if (btnLabel != null) setText(btn, btnLabel); } };
   }
   function disclosure(title, kids, opts = {}) {
     const { open = false, onToggle = null } = /** @type {{ open?: boolean, onToggle?: ((open: boolean) => void) | null }} */ (opts);
@@ -66,8 +93,13 @@ export function createUiForm({ shell, ledgerApi, toast, state }) {
       get error() { return typed; },
       sync(issue) {
         const m = typed ? { level: 'error', text: typed } : issue || null;
-        setMsg(msg, m); box.classList.toggle('bad', m?.level === 'error');
-        if (document.activeElement !== input) input.value = format(get());
+        setMsg(msg, m);
+        const bad = m?.level === 'error';
+        if (box.classList.contains('bad') !== bad) box.classList.toggle('bad', bad);
+        if (document.activeElement !== input) {
+          const fv = format(get());
+          if (input.value !== fv) input.value = fv;
+        }
         const modified = !Object.is(get(), def);
         setModified(el, modified, 'Reset to the default (' + (format(def) || placeholder || 'none') + ')', () => { typed = ''; set(def); });
         return modified;
@@ -81,9 +113,9 @@ export function createUiForm({ shell, ledgerApi, toast, state }) {
     return {
       el, input, small,
       sync() {
-        input.checked = !!get();
-        const m = !!get() !== !!def;
-        el.classList.toggle('mod', m); el.title = m ? 'Changed from the default' : '';
+        const v = !!get(), m = v !== !!def;
+        if (input.checked !== v) input.checked = v;
+        if (el.classList.contains('mod') !== m) { el.classList.toggle('mod', m); el.title = m ? 'Changed from the default' : ''; }
         return m;
       },
     };
@@ -160,7 +192,7 @@ export function createUiForm({ shell, ledgerApi, toast, state }) {
     const bk = backupGroup(backup);
     return {
       content: [lock, fs, bk.el],
-      sync(locked) { lock.hidden = !locked; fs.disabled = locked; bk.sync(locked); },
+      sync(locked) { setHidden(lock, !locked); if (fs.disabled !== locked) fs.disabled = locked; bk.sync(locked); },
     };
   }
   function planLine() {
@@ -168,7 +200,10 @@ export function createUiForm({ shell, ledgerApi, toast, state }) {
     return {
       el,
       set(text, { hidden = false, hot = false, bad = false } = {}) {
-        el.hidden = hidden; el.classList.toggle('hot', hot); el.classList.toggle('bad', bad); setText(el, text);
+        setHidden(el, hidden);
+        if (el.classList.contains('hot') !== !!hot) el.classList.toggle('hot', hot);
+        if (el.classList.contains('bad') !== !!bad) el.classList.toggle('bad', bad);
+        setText(el, text);
       },
     };
   }
@@ -206,8 +241,8 @@ export function createUiForm({ shell, ledgerApi, toast, state }) {
   }
 
   return {
-    ensureStyle, ICONS, group, field, inputBox, createPanel, createChrome, createLogView, togglePanel, onDom,
-    fmt, num, short, parseAmount, setOn, setMsg, setTone,
+    ensureStyle, ICONS, group, field, inputBox, createPanel, createChrome, createLogView, togglePanel, onDom, isHidden, onVisibility, uiLoop,
+    fmt, num, short, parseAmount, setText, setClass, setHidden, setOn, setMsg, setTone,
     hero, rowList, stateLine, banner, disclosure,
     amountField, toggleField, segField, selectField, quickPicks, runModeSeg,
     settingsTab, planLine, footer, logTab, syncLog, resetSettings,

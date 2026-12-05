@@ -202,11 +202,15 @@ export function createDecide(core, cfg, S, deps) {
   function engineRate(s, r, cells) {
     if (!s.engine || scorerBroken) return null;
     const k = `${r}|${cellsKey(cells)}`;
-    if (scoreCache.has(k)) return scoreCache.get(k);
+    if (scoreCache.has(k)) {
+      const hit = scoreCache.get(k);
+      scoreCache.delete(k); scoreCache.set(k, hit);
+      return hit;
+    }
     try {
       const out = s.engine.evaluateLayout(r, JSON.stringify(cells));
       const rate = (typeof out === 'string' ? JSON.parse(out) : out)?.fx?.rate ?? null;
-      if (scoreCache.size >= 20000) scoreCache.clear();
+      while (scoreCache.size >= 4000) scoreCache.delete(scoreCache.keys().next().value);
       scoreCache.set(k, rate);
       return rate;
     } catch { scorerBroken = true; return null; }

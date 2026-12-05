@@ -59,8 +59,21 @@ export function index(catalog) {
   for (const r of recipes.values()) if (r.inputs?.length > 0) for (const o of r.outputs ?? []) fromInputs.add(o.item);
   const products = new Map();
   for (const [id, it] of items) if (it.base_value > 0 && !it.floor_piece && fromInputs.has(id)) products.set(id, it);
+  const minTicks = new Map();
+  for (const r of recipes.values()) {
+    if (!(r.inputs?.length > 0 && r.ticks > 0)) continue;
+    for (const o of r.outputs ?? []) {
+      const prev = minTicks.get(o.item);
+      if (prev === undefined || r.ticks < prev) minTicks.set(o.item, r.ticks);
+    }
+  }
+  const projectHours = new Map();
+  for (const id of products.keys()) {
+    const t = minTicks.get(id);
+    projectHours.set(id, Math.min(12, Math.max(1, t !== undefined ? 4 * t / 7200 : 1)));
+  }
   const byName = [...products.values()].sort((a, b) => String(a.name).localeCompare(String(b.name)));
-  ix = { items, recipes, buildings, products, byName };
+  ix = { items, recipes, buildings, products, byName, projectHours };
   ixCache.set(catalog, ix);
   return ix;
 }
@@ -122,6 +135,7 @@ export function produced(st, ix) {
 }
 
 function projectHours(ix, id) {
+  if (ix.projectHours) return ix.projectHours.get(id) ?? 1;
   let t = Infinity;
   for (const r of ix.recipes.values()) if (r.inputs?.length && (r.outputs ?? []).some((o) => o.item === id) && r.ticks > 0) t = Math.min(t, r.ticks);
   return Math.min(12, Math.max(1, Number.isFinite(t) ? 4 * t / 7200 : 1));
@@ -144,8 +158,9 @@ export function pick(st, ix, c, counts, next) {
     const top = focus === 1 ? [...ix.products.values()].sort((a, b) => b.base_value - a.base_value || a.id - b.id)[0] : null;
     return top ? { product: top.id, focus, tier: 'default' } : { wait: 'no produced product qualifies' };
   }
-  const score = (id) => (made.get(id) || 0) / projectHours(ix, id) / (1 + (counts[id] ?? 0));
-  pool.sort((a, b) => score(b) - score(a) || a - b);
+  const scores = new Map();
+  for (const id of pool) scores.set(id, (made.get(id) || 0) / projectHours(ix, id) / (1 + (counts[id] ?? 0)));
+  pool.sort((a, b) => scores.get(b) - scores.get(a) || a - b);
   return { product: pool[0], focus, tier: 'default' };
 }
 
@@ -165,8 +180,7 @@ export function createLabDecider(core) {
   const richOk = (t, have, region, reserve) => t === 0 || (!shortfall(t, have, region, reserve) && have.md - TIERS[t].md >= reserve + RICH * TIERS[t].md);
 
   function decide(st, catalog, cfgIn, memIn) {
-    const c = { ...clone(DEFAULTS), ...cfgIn };
-    if (!Array.isArray(c.list)) c.list = [];
+    const c = { ...DEFAULTS, ...cfgIn, list: Array.isArray(cfgIn?.list) ? cfgIn.list : [] };
     const ix = index(catalog);
     const ids = regionIds(st);
     const labs = {};

@@ -80,7 +80,9 @@ export function resolveRules(spec) {
   return PRIORITY_PRESETS.balanced.map((r) => ({ ...r }));
 }
 
+const catIdxCache = new WeakMap();
 function buildCatalogIndex(catalog) {
+  if (catalog && catIdxCache.has(catalog)) return catIdxCache.get(catalog);
   const byName = new Map();
   const byId = new Map();
   for (const it of catalog?.items ?? []) {
@@ -88,7 +90,9 @@ function buildCatalogIndex(catalog) {
     byId.set(it.id, it);
     if (typeof it.name === 'string') byName.set(it.name.toLowerCase(), it.id);
   }
-  return { byName, byId };
+  const res = { byName, byId };
+  if (catalog) catIdxCache.set(catalog, res);
+  return res;
 }
 
 function asEntry(x) {

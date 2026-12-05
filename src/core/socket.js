@@ -6,22 +6,52 @@ export function createSocket({ timers, state, W }) {
   const wakers = new Set();
   // Modules that read board frames (Module watch) get each parsed text frame here: idleCore.onFrame(fn) returns its unsubscribe.
   const frameSubs = new Set();
-  const onFrame = (fn) => { frameSubs.add(fn); return () => frameSubs.delete(fn); };
+  const onFrame = (fn, opts) => {
+    const sub = { fn, kinds: opts?.kinds ? new Set(opts.kinds) : null };
+    frameSubs.add(sub);
+    return () => frameSubs.delete(sub);
+  };
   function seeTick(t) { if (typeof t === 'number' && t > sock.tick) { sock.tick = t; sock.tickAt = Date.now(); } }
+  function bumpMut(u) {
+    if (typeof u === 'number' && u > sock.mutTick) {
+      sock.mutTick = u; sock.muts++;
+      if (sock.sendAt && !sock.ackAt) sock.ackAt = hrNow();
+      for (const w of [...wakers]) w();
+    }
+  }
+  function wantsDiff() {
+    for (const s of frameSubs) if (!s.kinds || s.kinds.has('Diff')) return true;
+    return false;
+  }
   function onMessage(e) {
     runDue();
-    if (typeof e.data !== 'string') return;
+    const raw = e.data;
+    if (typeof raw !== 'string') return;
     sock.textMsgs++;
+    if (raw.length >= 15 && !wantsDiff() && /^\s*\{\s*"kind"\s*:\s*"Diff"/.test(raw.slice(0, 64))) {
+      const tm = /"tick"\s*:\s*(\d+)/.exec(raw.slice(0, 256));
+      if (tm) {
+        sock.diffs++;
+        seeTick(Number(tm[1]));
+        if (raw.includes('"last_user_mutation_tick"')) {
+          const um = /"last_user_mutation_tick"\s*:\s*(\d+)/.exec(raw);
+          if (um) bumpMut(Number(um[1]));
+        }
+        return;
+      }
+    }
     try {
-      const m = JSON.parse(e.data);
+      const m = JSON.parse(raw);
       seeTick(m.tick ?? m.diff?.tick);
       if (m.kind === 'Diff') sock.diffs++;
       if (m.kind === 'Snapshot') sock.resyncing = false;
-      if (m.kind === 'WorldEvents') sock.worldEvents = { raw: e.data, at: Date.now() };   // plan D5: kept for a readout; Auto utilities plans power events from engine.worldEventAt (core.powerEvent)
-      const u = m.diff?.ssi?.last_user_mutation_tick;
-      if (typeof u === 'number' && u > sock.mutTick) { sock.mutTick = u; sock.muts++; if (sock.sendAt && !sock.ackAt) sock.ackAt = hrNow(); for (const w of [...wakers]) w(); }
+      if (m.kind === 'WorldEvents') sock.worldEvents = { raw, parsed: m, at: Date.now() };   // plan D5: kept for a readout; Auto utilities plans power events from engine.worldEventAt (core.powerEvent)
+      bumpMut(m.diff?.ssi?.last_user_mutation_tick);
       if (m.kind === 'Orders') Object.assign(sock.book, { at: Date.now(), pending: Math.max(0, sock.book.pending - 1), truncated: !!m.truncated });
-      for (const f of frameSubs) { try { f(m); } catch (err) { console.error('[idleCore]', err); } }
+      for (const s of frameSubs) {
+        if (s.kinds && !s.kinds.has(m.kind)) continue;
+        try { s.fn(m); } catch (err) { console.error('[idleCore]', err); }
+      }
     } catch { }
   }
 
@@ -122,7 +152,16 @@ export function createSocket({ timers, state, W }) {
           }
         }
       } else okSince = 0;
-      await sleep(tune.pollMs);
+      const rem = timeoutMs - (Date.now() - t0);
+      if (rem <= 0) break;
+      if (sock.textMsgs > 0) {
+        const prevMuts = sock.muts;
+        const poll = tune.pollMs >= 100 ? 300 : tune.pollMs;
+        await sleepWake(Math.min(poll, rem));
+        if (sock.muts > prevMuts) await sleep(0);
+      } else {
+        await sleep(Math.min(tune.pollMs, rem));
+      }
     }
     return null;
   }

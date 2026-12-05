@@ -12,6 +12,7 @@ export function registerBuildoutDirector(cp, core) {
     noteRebal, stepBackStep, waveState, waveGate, waveStep, convertStep, nextBuildStep, buyAction, track,
   } = A;
 
+  const boProbeOk = new WeakSet();
   const dir = {
     name: 'buildout',
     order: 40,
@@ -43,8 +44,14 @@ export function registerBuildoutDirector(cp, core) {
       ctx.boCdBusy = !!(cd && (cd.running || cd.active));
       if (!ctx.mem) return;
       const m = ctx.mem('buildout');
-      m.set({ chk: ctx.now });
-      ctx.boMemOk = ctx.mem('buildout').get().chk === ctx.now;
+      const memRoot = ctx.mem._root;
+      if (memRoot && !memRoot._hasWriteError?.() && boProbeOk.has(memRoot)) {
+        ctx.boMemOk = true;
+      } else {
+        m.set({ chk: ctx.now });
+        ctx.boMemOk = ctx.mem('buildout').get().chk === ctx.now;
+        if (ctx.boMemOk && memRoot && !memRoot._hasWriteError?.()) boProbeOk.add(memRoot);
+      }
       const gm = m.get().groupsMine ?? [], gm2 = gm.filter((id) => v.groups.some((g) => g.id === id));
       if (gm2.length !== gm.length) m.set({ groupsMine: gm2 });
       const pm = m.get().poolMine ?? {}, pm2 = Object.fromEntries(Object.entries(pm).map(([b, n]) => [b, Math.min(n, v.pool[b] ?? 0)]));

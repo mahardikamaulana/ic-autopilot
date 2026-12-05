@@ -75,7 +75,7 @@ export function createModuleWatch(core) {
   if (W.moduleWatch?._unload) W.moduleWatch._unload();
   const h = core.h;
 
-  let watches = [], nextId = 1, seen = [], seenSet = new Set();
+  let watches = [], nextId = 1, seen = [], seenSet = new Set(), frameOff = null;
   function restore() {
     const o = core.settings(KEY).load();
     watches = [];
@@ -87,6 +87,7 @@ export function createModuleWatch(core) {
     for (const w of watches) if (!w.id) w.id = nextId++;
     seen = Array.isArray(o?.seen) ? o.seen.filter((s) => typeof s === 'string').slice(-SEEN_MAX) : [];
     seenSet = new Set(seen);
+    syncFrameSub();
   }
   function save() {
     core.settings(KEY).save({ watches: watches.map(({ id, q, on }) => ({ id, q, on })), nextId, seen });
@@ -105,6 +106,7 @@ export function createModuleWatch(core) {
     const w = { id: nextId++, q: text, on: true, p };
     watches.push(w);
     save();
+    syncFrameSub();
     core.ledger.add(TAG, 'info', 'watch added: ' + text);
     changed();
     return { id: w.id, q: w.q, on: w.on };
@@ -114,6 +116,7 @@ export function createModuleWatch(core) {
     const w = find(id);
     w.on = on === undefined ? !w.on : !!on;
     save();
+    syncFrameSub();
     core.ledger.add(TAG, 'info', 'watch ' + (w.on ? 'on' : 'off') + ': ' + w.q);
     changed();
     return w.on;
@@ -121,7 +124,9 @@ export function createModuleWatch(core) {
   function remove(id) {
     const w = find(id);
     watches = watches.filter((x) => x !== w);
+    stats.delete(w.id);
     save();
+    syncFrameSub();
     core.ledger.add(TAG, 'info', 'watch removed: ' + w.q);
     changed();
   }
@@ -135,17 +140,21 @@ export function createModuleWatch(core) {
 
   function tick() {
     if (onExchangePage() && pending) { pending = 0; core.setBadge(TAG, null); }
-    core.walk();
-    const s = core.sock, ws = s.ws;
-    if (!ws || ws.readyState !== 1 || core.link().state !== 'open') { owner = 'none'; cur = null; return; }
-    const rec = s.boards?.[BOARD];
     const active = watches.filter((w) => w.on);
-    if (onExchangePage() || (rec && !rec.ours && rec.filter)) { owner = 'page'; cur = null; return; }
+    const s = core.sock;
+    const rec = s.boards?.[BOARD];
     if (!active.length) {
-      if (rec?.ours && rec.filter) core.sendBoardFilter(BOARD, null);
+      if (rec?.ours && rec.filter) {
+        core.walk();
+        if (core.sock.ws?.readyState === 1 && core.link().state === 'open') core.sendBoardFilter(BOARD, null);
+      }
       owner = 'none'; cur = null;
       return;
     }
+    core.walk();
+    const ws = s.ws;
+    if (!ws || ws.readyState !== 1 || core.link().state !== 'open') { owner = 'none'; cur = null; return; }
+    if (onExchangePage() || (rec && !rec.ours && rec.filter)) { owner = 'page'; cur = null; return; }
     owner = 'watch';
     const at = cur ? active.findIndex((w) => w.id === cur.id) : -1;
     const due = !rec?.ours || !rec.filter || at < 0 || (active.length > 1 && Date.now() - cur.at >= ROTATE_MS);
@@ -276,8 +285,12 @@ export function createModuleWatch(core) {
     inject();
   }
 
+  function syncFrameSub() {
+    const need = !unloaded && watches.some((w) => w.on);
+    if (need && !frameOff) frameOff = core.onFrame(onFrame, { kinds: ['Listings', 'ListingUpdate'] });
+    else if (!need && frameOff) { frameOff(); frameOff = null; }
+  }
   restore();
-  const frameOff = core.onFrame(onFrame);
   const stopTick = core.every(TICK_MS, tick);
   W.moduleWatch = {
     add, remove, toggle, list, status,
@@ -296,7 +309,7 @@ export function createModuleWatch(core) {
     _parse: parse, _matches: matches, _serverFilter: serverFilter, _tick: tick, _name: moduleName,
     _unload() {
       unloaded = true;
-      stopTick(); frameOff();
+      stopTick(); frameOff?.(); frameOff = null;
       const rec = core.sock?.boards?.[BOARD];
       if (rec?.ours && rec.filter) core.sendBoardFilter(BOARD, null);
       core.setBadge(TAG, null);

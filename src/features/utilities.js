@@ -152,6 +152,10 @@ export function createAutoUtil(core) {
     busy = true;
     try {
       let r = read(true);
+      if (r?.tick > 0) {
+        for (const [k, a] of asks) if (a.until <= r.tick) asks.delete(k);
+        for (const [k, until] of powerHolds) if (until <= r.tick) powerHolds.delete(k);
+      }
       for (const util of NAMES) {
         if (!conf[util].on) { info[util] = []; continue; }
         if (!r) { info[util] = [{ text: 'Waiting for the game', tone: 'muted' }]; continue; }
@@ -258,16 +262,31 @@ export function createAutoUtil(core) {
     '.au-note{margin-top:6px;font-size:11px;line-height:1.4;color:var(--muted,#808086)}.au-note.warn{color:var(--status-warn,#f2a93b)}.au-note.good{color:var(--status-good,#22b573)}' +
     '@media (prefers-reduced-motion:reduce){.au-track,.au-track::after{transition:none}}';
 
-  let styleEl = null, obs = null, tickTimer = 0, passTimer = 0, mounted = false;
-  const tileOf = (util) => [...document.querySelectorAll('.stat-grid > .tile')].find((t) => t.querySelector(':scope > .label')?.textContent.trim() === UTILS[util].tile);
+  let styleEl = null, obs = null, tickTimer = null, passTimer = 0, mounted = false, hadInjected = false;
 
   function inject() {
-    if (!HAS_DOM || unloaded || !mounted) return;
+    if (!HAS_DOM || unloaded || !mounted || core.ui.isHidden?.()) return;
+    const tiles = document.querySelectorAll('.stat-grid > .tile');
+    if (!tiles.length) {
+      if (hadInjected) {
+        document.querySelectorAll('[data-au],[data-au-note],[data-au-ev]').forEach((e) => e.remove());
+        hadInjected = false;
+      }
+      return;
+    }
+    const tileMap = new Map();
+    for (const t of tiles) {
+      const label = t.querySelector(':scope > .label')?.textContent.trim();
+      if (label) tileMap.set(label, t);
+    }
     for (const util of NAMES) {
-      const tile = tileOf(util);
-      for (const el of document.querySelectorAll('[data-au="' + util + '"],[data-au-note="' + util + '"],[data-au-ev="' + util + '"]')) if (el.parentElement !== tile) el.remove();
+      const tile = tileMap.get(UTILS[util].tile) ?? null;
+      if (hadInjected || !tile) {
+        for (const el of document.querySelectorAll('[data-au="' + util + '"],[data-au-note="' + util + '"],[data-au-ev="' + util + '"]')) if (el.parentElement !== tile) el.remove();
+      }
       if (!tile) continue;
-      tile.classList.add('au-host');
+      hadInjected = true;
+      if (!tile.classList.contains('au-host')) tile.classList.add('au-host');
       let sw = tile.querySelector(':scope > [data-au="' + util + '"]'), note = /** @type {HTMLElement | null} */ (tile.querySelector(':scope > [data-au-note="' + util + '"]'));
       if (!sw) {
         const box = h('input', { type: 'checkbox', role: 'switch', 'aria-label': 'Auto ' + UTILS[util].noun + ' (' + util + ')', onchange: (e) => set(util, e.target.checked) });
@@ -282,31 +301,36 @@ export function createAutoUtil(core) {
       const text = !conf[util].on ? '' : (rows.length ? rows.map((x) => (rows.length > 1 && x.region != null ? regionName(x.region) + ': ' : '') + x.text).join(' · ') : 'Auto is on');
       const tone = rows.find((x) => x.tone === 'warn') ? 'warn' : rows.find((x) => x.tone === 'good') ? 'good' : '';
       if (note.textContent !== text) note.textContent = text;
-      note.className = 'au-note' + (tone ? ' ' + tone : '');
-      note.hidden = !text;
+      const cls = 'au-note' + (tone ? ' ' + tone : '');
+      if (note.className !== cls) note.className = cls;
+      if (note.hidden !== !text) note.hidden = !text;
       if (util !== 'power') continue;
       let evEl = /** @type {HTMLElement | null} */ (tile.querySelector(':scope > [data-au-ev="power"]'));
       if (!evEl) { evEl = h('div', { class: 'au-note', 'data-au-ev': 'power' }); tile.append(evEl); }
       const evText = eventLine(core.powerEvent?.(), core.nowTick());
       if (evEl.textContent !== evText) evEl.textContent = evText;
-      evEl.hidden = !evText;
+      if (evEl.hidden !== !evText) evEl.hidden = !evText;
     }
   }
+  const hasTarget = () => !!document.querySelector('.stat-grid > .tile');
   const render = () => { if (mounted && !unloaded) inject(); };
-  const renderAll = () => { if (mounted && !unloaded) { clearTimeout(passTimer); passTimer = setTimeout(inject, 60); } };
+  const flushPass = () => { if (mounted && !unloaded) { if (tickTimer?.trigger) tickTimer.trigger(); else inject(); } };
+  const renderAll = () => { if (mounted && !unloaded) { clearTimeout(passTimer); passTimer = setTimeout(flushPass, 60); } };
 
   function mountUi() {
     mounted = true;
     styleEl = h('style', { id: 'au-style' }, CSS);
     document.head.append(styleEl);
     obs = core.ui.onDom(renderAll);
-    tickTimer = setInterval(inject, 1000);
-    inject();
+    tickTimer = core.ui.uiLoop ? core.ui.uiLoop(inject, { activeMs: 1200, idleMs: 0, isActive: hasTarget }) : { trigger: inject, stop() {} };
+    tickTimer.trigger();
   }
   function unmountUi() {
     mounted = false;
     obs?.(); obs = null;
-    clearInterval(tickTimer); clearTimeout(passTimer);
+    tickTimer?.stop?.(); tickTimer = null;
+    clearTimeout(passTimer);
+    hadInjected = false;
     styleEl?.remove(); styleEl = null;
     document.querySelectorAll('[data-au],[data-au-note],[data-au-ev]').forEach((e) => e.remove());
     document.querySelectorAll('.au-host').forEach((e) => e.classList.remove('au-host'));

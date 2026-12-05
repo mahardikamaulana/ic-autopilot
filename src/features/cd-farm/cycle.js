@@ -52,12 +52,12 @@ export function createCdFarmCycle({ core, W, ctx }) {
   async function demolish(n, { count = true } = {}) {
     await jitter();
     const r0 = mustRead(true);
-    state.inFlight = { action: 'demolish', amount: n, at: Date.now() }; save();
+    state.inFlight = { action: 'demolish', amount: n, at: Date.now() }; save(true);
     const d = send({ type: 'DemolishBuilding', building: farmId(), amount: n, region: region() });
     const r1 = await waitConfirm((r) => r.unassignedCamps <= r0.unassignedCamps - n, d);
     if (!r1) throw new Error(`demolish of ${n} not confirmed`);
     if (count) state.stats.refunded += n * unitRefund();
-    state.inFlight = null; save();
+    state.inFlight = null; save(true);
     return r1.money - r0.money;
   }
 
@@ -172,7 +172,7 @@ export function createCdFarmCycle({ core, W, ctx }) {
     if (!state.running) return 'stop';
     const rb = mustRead(true);
     if (rb.nextBatch < n) { state.phase = 'waiting: money or land changed'; return 'wait'; }
-    state.inFlight = { action: 'build', amount: n, at: Date.now() }; save();
+    state.inFlight = { action: 'build', amount: n, at: Date.now() }; save(true);
     const d = send({ type: 'BuyBuilding', building: farmId(), amount: n, region: region() });
     const r1 = await waitConfirm((r) => r.unassignedCamps >= rb.unassignedCamps + n, d, read, cfg.timeoutMs + Math.ceil((n * rb.buildSec + rb.queue.build) * 1500));
     if (!r1) {
@@ -188,7 +188,7 @@ export function createCdFarmCycle({ core, W, ctx }) {
     state.stats.spends.push({ t: Date.now(), amount: netCost });
     state.inFlight = null;
     if (Math.abs(paid - cost) > Math.max(5, cost * 0.05)) console.warn(`[cdFarm] money fell $${fmt(paid)}, expected ~$${fmt(cost)}`);
-    save();
+    save(true);
     await pause('step');
 
     state.phase = 'demolishing';
@@ -207,10 +207,15 @@ export function createCdFarmCycle({ core, W, ctx }) {
     return 'ok';
   }
 
+  const watchItemsCache = new WeakMap();
   function watchItems(c) {
+    const cached = watchItemsCache.get(c.cat);
+    if (cached) return cached;
     const out = new Set();
     for (const b of Object.values(c.cat.buildings)) for (const i of b.build_items ?? []) out.add(i.item);
-    return [...out];
+    const list = [...out];
+    watchItemsCache.set(c.cat, list);
+    return list;
   }
   function sampleHist(c) {
     const t = Date.now();
@@ -433,7 +438,7 @@ export function createCdFarmCycle({ core, W, ctx }) {
     const t0 = hr(); acc.wait = 0; let rttSum = 0, buildWait = 0;
     state.phase = 'building';
     for (const u of units) if (!state.stats.types.includes(u.b)) state.stats.types.push(u.b);
-    state.inFlight = { action: 'build', units: [], at: Date.now() }; save();
+    state.inFlight = { action: 'build', units: [], at: Date.now() }; save(true);
     const built = [];
     let halted = '';
     for (const u of shuffle(units)) {
@@ -444,7 +449,7 @@ export function createCdFarmCycle({ core, W, ctx }) {
       halted = recheck(rb, u, ev);
       if (halted) break;
       const base = rb.cat.buildings[u.b], owned = rb.owned[u.b] ?? 0;
-      state.inFlight.units.push({ b: u.b, n: u.n }); save();
+      state.inFlight.units.push({ b: u.b, n: u.n }); save(true);
       const d = send({ type: 'BuyBuilding', building: u.b, amount: u.n, region: region() });
       const bw0 = hr();
       /** @type {any} */
@@ -463,7 +468,7 @@ export function createCdFarmCycle({ core, W, ctx }) {
         if (got > 0) { accountBuild(u, got, owned, base); built.push({ u, got, base }); }
         holding(u.b, u.n); (state.stats.late ||= {})[u.b] = (state.stats.late[u.b] ?? 0) + (u.n - got);
         (state.stats.holdAt ||= {})[u.b] = Date.now();
-        state.inFlight.units = state.inFlight.units.filter((x) => x.b !== u.b); save();
+        state.inFlight.units = state.inFlight.units.filter((x) => x.b !== u.b); save(true);
         halted = `build of ${u.n} ${u.name} not confirmed (${got} appeared)`;
         break;
       }
@@ -482,7 +487,7 @@ export function createCdFarmCycle({ core, W, ctx }) {
       else if ((mismatch[u.b] = (mismatch[u.b] ?? 0) + 1) >= 2) { mismatch[u.b] = 0; strike(u.b, u.name, bad); }
       else core.ledger.add('CD', 'info', `Auto: ${u.name}: ${bad}; checking once more`);
     }
-    state.inFlight = { action: 'demolish', units: [], at: Date.now() }; save();
+    state.inFlight = { action: 'demolish', units: [], at: Date.now() }; save(true);
     if (built.length) { state.phase = 'demolishing'; await pause('step'); }
     for (const x of shuffle(built)) {
       const cdNow = readPool(true)?.cd ?? 0;

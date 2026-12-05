@@ -80,6 +80,18 @@ export function createEarlyGame(core = globalThis.idleCore) {
     },
     usesCourier: (a) => a.steps.some((st) => st.msg.courier === true || st.msg.type === 'KeepFilling'),
     cooling: (key) => (cooldowns.get(key)?.until ?? 0) > nowMs(),
+    prune(now = nowMs(), liveGroupIds = null) {
+      for (const [k, c] of cooldowns) if ((c?.until ?? 0) <= now) cooldowns.delete(k);
+      if (liveGroupIds) for (const gid of lastPaused.keys()) if (!liveGroupIds.has(gid)) lastPaused.delete(gid);
+      const DYN_RE = /^(assign|fill|order|autoship|pause|resume):/;
+      for (const m of [successes, failures]) {
+        if (m.size <= 500) continue;
+        for (const k of m.keys()) {
+          if (m.size <= 300) break;
+          if (DYN_RE.test(k)) m.delete(k);
+        }
+      }
+    },
     report(key, ok, why = '') {
       if (!key) return;
       if (ok) { cooldowns.delete(key); successes.set(key, (successes.get(key) ?? 0) + 1); return; }

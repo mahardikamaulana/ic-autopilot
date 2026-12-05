@@ -73,10 +73,18 @@ export function fleetSpeed(st) {
 export function createPowerHelpers({ walk, nowTick, W }) {
   const courierCU = (st = walk().st) => Math.min(50000, 10000 + Math.max(0, Number(st?.courier_levels?.capacity) || 0) * 5000 + courierCargoBonus(st));
 
+  const priceMultMemo = new WeakMap();
   function powerPriceMult(engine = walk().engine, tick = nowTick()) {
+    if (!(tick > 0) || typeof engine?.worldEventAt !== 'function') return 1;
+    let tc = priceMultMemo.get(engine);
+    if (tc?.has(tick)) return tc.get(tick);
     try {
-      const ev = tick > 0 && typeof engine?.worldEventAt === 'function' ? JSON.parse(engine.worldEventAt(tick)) : null;
-      return ev?.outage && Number.isFinite(ev.percent) ? Math.max(0, (100 + ev.percent) / 100) : 1;
+      const ev = JSON.parse(engine.worldEventAt(tick));
+      const v = ev?.outage && Number.isFinite(ev.percent) ? Math.max(0, (100 + ev.percent) / 100) : 1;
+      if (!tc) priceMultMemo.set(engine, tc = new Map());
+      else if (tc.size >= 64) tc.clear();
+      tc.set(tick, v);
+      return v;
     } catch { return 1; }
   }
 
@@ -101,7 +109,13 @@ export function createPowerHelpers({ walk, nowTick, W }) {
   function powerMeasure(util, region, st, catalog, tick, contracts, flows = [], ev = null, leadMin = 30) {
     const R = String(region);
     let ix = powerIdx.get(catalog);
-    if (!ix) powerIdx.set(catalog, ix = { b: new Map(Object.values(catalog.buildings ?? {}).map((b) => [b.id, b])), r: new Map(Object.values(catalog.recipes ?? {}).map((r) => [r.id, r])) });
+    if (!ix) {
+      const b = new Map(Object.values(catalog.buildings ?? {}).map((x) => [x.id, x]));
+      const r = new Map(Object.values(catalog.recipes ?? {}).map((x) => [x.id, x]));
+      const storageBlds = [];
+      for (const x of b.values()) if (x.storage) storageBlds.push(x);
+      powerIdx.set(catalog, ix = { b, r, storageBlds });
+    }
     const bOf = ix.b, rOf = ix.r;
     const have = st.subscriptions?.[R]?.[util] ?? 0;
     const groups = Object.values(st.groups ?? {}).filter((g) => (g.region ?? 0) === region);
@@ -110,8 +124,10 @@ export function createPowerHelpers({ walk, nowTick, W }) {
     const diurnal = (p) => (((tick % POWER_DAY) + POWER_DAY) % POWER_DAY < POWER_DAYLIGHT ? p : Math.floor(p * POWER_NIGHT_PCT / 100));
     const hasWork = (g) => (g.work ?? []).some((w) => (w.runs ?? 1) > 0);
     let load = 0, gen = 0, base = 0;
+    const groupCounts = {};
     const dp = (g) => (W.autoModules?.drawsPct?.(g) ?? 100) / 100;
     for (const g of groups) {
+      groupCounts[g.building] = (groupCounts[g.building] ?? 0) + g.count;
       const work = g.work ?? [], bd = bOf.get(g.building), draw = (bd?.draws?.[util] ?? 0) * g.count * dp(g);
       if (bd?.baseload && !g.paused) { load += draw; base += draw; }
       else if (hasWork(g) || (noRows && !g.paused)) load += draw;
@@ -123,10 +139,10 @@ export function createPowerHelpers({ walk, nowTick, W }) {
         gen += rc.diurnal ? diurnal(p) : p;
       }
     }
-    const owned = (id) => (st.building_pool?.[R]?.[id] ?? 0) + groups.filter((g) => g.building === id).reduce((a, g) => a + g.count, 0);
+    const pool = st.building_pool?.[R] ?? {};
     let dischargeCap = 0, chargeCap = 0, storeMax = 0;
-    for (const b of bOf.values()) {
-      const s = b.storage?.[util], n = s ? owned(b.id) : 0;
+    for (const b of ix.storageBlds) {
+      const s = b.storage[util], n = s ? (pool[b.id] ?? 0) + (groupCounts[b.id] ?? 0) : 0;
       if (n) { dischargeCap += (s.discharge_limit ?? 0) * n; chargeCap += (s.charge_limit ?? 0) * n; storeMax += (s.max ?? 0) * n; }
     }
     if (util === 'power' && storeMax > 0) storeMax = Math.floor(storeMax * batteryStorageMult(st, catalog));

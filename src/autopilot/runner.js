@@ -149,12 +149,16 @@ export function createRunner(core, cfg, DEFAULTS, SESSION_ONLY, state, { W, stor
 
   async function loop() {
     state.active = true;
-    let lostSince = 0, courierWaiting = false;
+    let lostSince = 0, courierWaiting = false, lastPruneAt = 0;
     waitStreak = 0;
     while (state.running) {
       let pause = cfg.intervalMs;
       try {
         const s = read();
+        if (s && state.nowMs() - lastPruneAt >= 60000) {
+          lastPruneAt = state.nowMs();
+          state.prune?.(lastPruneAt, new Set(s.groups.map((g) => g.id)));
+        }
         if (!s || !s.wsOpen) {
           lostSince ||= Date.now();
           if (lockOwner() === TAB || !lockOwner()) takeLock();
@@ -295,7 +299,16 @@ export function createRunner(core, cfg, DEFAULTS, SESSION_ONLY, state, { W, stor
 
   function keepPaused(id) { state.keptPaused.add(+id); state.billPaused.delete(+id); state.save(); console.log(`[earlyGame] group ${id} will never be auto-resumed`); }
 
+  let rsvMemo = null;
   function reserve() {
+    if (HAS_DOM && rsvMemo) {
+      const { st } = core.walk();
+      const now = Date.now();
+      const cSig = `${cfg.plan}|${cfg.woodReserve}|${cfg.boosterKeepCash}|${cfg.billHours}`;
+      if (st && st === rsvMemo.st && (st.items?.[0] ?? 0) === rsvMemo.money && (st.ssi?.last_user_mutation_tick ?? 0) === rsvMemo.mut && cSig === rsvMemo.cSig && now - rsvMemo.at < 250) {
+        return rsvMemo.val;
+      }
+    }
     const s = read();
     if (!s) return null;
     const { WOOD } = getIds();
@@ -318,7 +331,11 @@ export function createRunner(core, cfg, DEFAULTS, SESSION_ONLY, state, { W, stor
     add(WOOD, cfg.woodReserve);
     for (const item of [WOOD, ...Object.keys(s.eatPerMin).map(Number)]) add(item, D.floorReserve(s, item));
     for (const t of D.criticalTargets(s).slice(0, 2)) for (const p of s.bld(t.b).build_items ?? []) add(p.item, p.amount);
-    return { moneyFloor: Math.max(moneyFloor(s), cfg.boosterKeepCash * 100), items, nextTech: next, phase: D.phaseOf(s) };
+    const val = { moneyFloor: Math.max(moneyFloor(s), cfg.boosterKeepCash * 100), items, nextTech: next, phase: D.phaseOf(s) };
+    if (HAS_DOM) {
+      rsvMemo = { st: s.st, money: s.st.items?.[0] ?? 0, mut: s.st.ssi?.last_user_mutation_tick ?? 0, cSig: `${cfg.plan}|${cfg.woodReserve}|${cfg.boosterKeepCash}|${cfg.billHours}`, at: Date.now(), val };
+    }
+    return val;
   }
 
   async function hold(who = 'you') {

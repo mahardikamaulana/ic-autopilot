@@ -113,9 +113,18 @@ export function createCdFarmState({ core, KEY = 'cdFarm.v1' }) {
 
   const replacer = (_k, v) => (v === Infinity ? 'Infinity' : v);
   const reviver = (_k, v) => (v === 'Infinity' ? Infinity : v);
-  function save() {
+  let saveTimer = 0;
+  function flushSave() {
+    if (saveTimer) { clearTimeout(saveTimer); saveTimer = 0; }
     if (state.unloaded) return;
+    const now = Date.now();
+    for (const [b, t] of Object.entries(state.quarantine)) if (!(t > now)) delete state.quarantine[b];
     try { localStorage.setItem(KEY, JSON.stringify({ cfg, stats: state.stats, running: state.running, inFlight: state.inFlight, stopReason: state.stopReason, restoreCfg: state.restoreCfg, quarantine: state.quarantine, measure: core.measure?.save() }, replacer)); } catch { }
+  }
+  function save(immediate = false) {
+    if (state.unloaded) return;
+    if (immediate) return flushSave();
+    if (!saveTimer) saveTimer = setTimeout(flushSave, 1500);
   }
   function load() {
     try { const s = localStorage.getItem(KEY); return s ? JSON.parse(s, reviver) : null; } catch { return null; }
@@ -275,6 +284,6 @@ export function createCdFarmState({ core, KEY = 'cdFarm.v1' }) {
   return {
     BUILDINGS, isBuilding, cfg, state,
     runBuilding, isAuto, farmId, bld, unitRefund, netSpend, perCd, cheaperId, region, pickRegionNow,
-    save, load, campCost, read, mustRead, readPool, readAuto, sample, rates, etaText, status,
+    save, flushSave, load, campCost, read, mustRead, readPool, readAuto, sample, rates, etaText, status,
   };
 }

@@ -145,10 +145,10 @@ export function createAutoCourier(core) {
     };
   }
 
-  let unloaded = false, busy = false, loopTimer = null, fails = 0, retryAt = 0;
+  let unloaded = false, busy = false, loopTimer = null, fails = 0, retryAt = 0, previewAt = 0, previewForce = true, uiRev = 1;
   const info = { note: 'Off', tracks: [], haveFuel: 0, reserveFuel: conf.reserveFuel, next: null };
   const log = [];
-  const note = (kind, text) => { core.ledger.add(TAG, kind, text); log.push(new Date().toLocaleTimeString() + ' ' + text); if (log.length > 12) log.shift(); };
+  const note = (kind, text) => { core.ledger.add(TAG, kind, text); log.push(new Date().toLocaleTimeString() + ' ' + text); if (log.length > 12) log.shift(); uiRev++; };
 
   function read(fresh = false) {
     const { ws, st, catalog } = core.walk(fresh);
@@ -199,7 +199,7 @@ export function createAutoCourier(core) {
         info.note = 'Upgrade not confirmed (' + fails + '/' + MAX_FAILS + ')';
       }
     } catch (e) { console.error('[autoCourier]', e); }
-    finally { busy = false; render(); ensureLoop(); }
+    finally { busy = false; uiRev++; render(); ensureLoop(); }
   }
 
   function ensureLoop() {
@@ -212,7 +212,7 @@ export function createAutoCourier(core) {
     on = !!on;
     if (conf.on === on) return on;
     conf.on = on; save();
-    fails = 0; retryAt = 0;
+    fails = 0; retryAt = 0; previewForce = true; uiRev++;
     note('info', 'Auto courier ' + (on ? 'on' : 'off'));
     ensureLoop();
     if (on) step(); else render();
@@ -220,7 +220,7 @@ export function createAutoCourier(core) {
   }
   function setMaxPayback(hrs) {
     const v = Math.max(1, Math.min(720, Number(hrs) || 24));
-    conf.maxPaybackHours = v; save(); render();
+    conf.maxPaybackHours = v; save(); previewForce = true; uiRev++; render();
     return v;
   }
   const status = () => (conf.on ? 'on' : 'off') + ': ' + (info.note || 'ready');
@@ -236,7 +236,8 @@ export function createAutoCourier(core) {
     '.ac-cap input{width:48px;padding:2px 5px;border-radius:4px;border:1px solid var(--border,rgba(255,255,255,.18));background:var(--surface-1,#18181b);color:inherit;font:inherit;font-variant-numeric:tabular-nums}' +
     '.ac-list{margin:6px 0 0;padding-left:18px}.ac-muted{color:var(--muted,#808086)}' +
     '@media (prefers-reduced-motion:reduce){.ac-track,.ac-track::after{transition:none}}';
-  let styleEl = null, domOff = null, box = null, mounted = false, uiSig = '';
+  let styleEl = null, domOff = null, box = null, mounted = false, lastUiRev = -1;
+  const setText = (el, t) => { if (el.textContent !== t) el.textContent = t; };
   function dispatchPanel() {
     for (const hd of document.querySelectorAll('section.panel > .panel-head')) {
       const title = hd.querySelector(':scope > h2')?.textContent.trim();
@@ -245,8 +246,8 @@ export function createAutoCourier(core) {
     return null;
   }
   function inject() {
-    if (!HAS_DOM || unloaded || !mounted) return;
-    const panel = dispatchPanel();
+    if (!HAS_DOM || unloaded || !mounted || core.ui.isHidden?.()) return;
+    const panel = box?.isConnected ? box.parentElement : dispatchPanel();
     if (!panel) { box?.remove(); return; }
     const head = panel.querySelector(':scope > .panel-head');
     if (!box) {
@@ -260,28 +261,33 @@ export function createAutoCourier(core) {
         h('div', { class: 'ac-muted', 'data-ac': 'note', 'aria-live': 'polite' }),
         h('ul', { class: 'ac-list', 'data-ac': 'tracks' }),
         h('ul', { class: 'ac-list am-muted ac-muted', 'data-ac': 'log' }));
-      uiSig = '';
+      lastUiRev = -1;
     }
-    if (box.previousElementSibling !== head) head.after(box);
-    const r = read();
-    if (r && !conf.on) {
-      const p = plan(r.st, r.catalog);
-      info.tracks = p.tracks; info.haveFuel = p.haveFuel; info.reserveFuel = p.reserveFuel; info.next = p.action; info.note = p.note;
+    if (box.previousElementSibling !== head) { head.after(box); previewForce = true; lastUiRev = -1; }
+    const now = Date.now();
+    if (!conf.on && (previewForce || now - previewAt >= 2000)) {
+      const r = read();
+      if (r) {
+        previewAt = now; previewForce = false;
+        const p = plan(r.st, r.catalog);
+        info.tracks = p.tracks; info.haveFuel = p.haveFuel; info.reserveFuel = p.reserveFuel; info.next = p.action; info.note = p.note;
+        uiRev++;
+      }
     }
-    const sig = JSON.stringify([conf, info, log]);
-    if (sig === uiSig) return;
-    uiSig = sig;
-    box.querySelector('input[role="switch"]').checked = conf.on;
-    const pb = box.querySelector('[data-ac="maxpb"]');
-    if (document.activeElement !== pb) pb.value = String(conf.maxPaybackHours);
-    box.querySelector('[data-ac="val"]').textContent = 'Fuel ' + info.haveFuel.toLocaleString() + ' (keep ' + info.reserveFuel + ')';
-    const nt = box.querySelector('[data-ac="note"]');
-    nt.textContent = info.note || ''; nt.hidden = !info.note;
+    if (uiRev === lastUiRev) return;
+    lastUiRev = uiRev;
+    const sw = box.querySelector('input[role="switch"]');
+    if (sw.checked !== conf.on) sw.checked = conf.on;
+    const pb = box.querySelector('[data-ac="maxpb"]'), pbs = String(conf.maxPaybackHours);
+    if (document.activeElement !== pb && pb.value !== pbs) pb.value = pbs;
+    setText(box.querySelector('[data-ac="val"]'), 'Fuel ' + info.haveFuel.toLocaleString() + ' (keep ' + info.reserveFuel + ')');
+    const nt = box.querySelector('[data-ac="note"]'), ntTxt = info.note || '';
+    setText(nt, ntTxt); if (nt.hidden !== !ntTxt) nt.hidden = !ntTxt;
     box.querySelector('[data-ac="tracks"]').replaceChildren(...info.tracks.map((t) => h('li', {},
       t.track + ' lv ' + t.level + '/' + MAX_LV + (t.maxed ? ' (maxed)' : ' · next ' + t.fuelCost + ' Fuel · +' + usd(t.gainCph) + '/h · payback ' + fmtPayback(t.paybackHours)))));
     box.querySelector('[data-ac="log"]').replaceChildren(...log.slice(-6).map((l) => h('li', {}, l)));
   }
-  const render = () => { if (mounted && !unloaded) inject(); };
+  const render = () => { if (mounted && !unloaded) { previewForce = true; inject(); } };
   function mountUi() {
     mounted = true;
     styleEl = h('style', { id: 'ac-style' }, CSS);

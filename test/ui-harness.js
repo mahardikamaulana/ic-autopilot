@@ -557,6 +557,42 @@ async function sectionChrome(page, { q, attr, count, visible, ui }) {
   await page.click('.egp-panel .idc-foot .primary');
   await until(page, () => !window.earlyGame.running);
   ok(!(await page.evaluate(() => window.earlyGame.running)), 'Stop stops');
+
+  // realHidden() === true suspends UI renders and DOM churn while keeping automation alive
+  const hiddenStats = await page.evaluate(() => new Promise((resolve) => {
+    const prevAm = window.autoModules?.conf?.on;
+    if (prevAm) window.autoModules.set(false);
+    const prevCdAuto = window.cdFarm?.cfg?.autoStart;
+    if (window.cdFarm?.cfg) window.cdFarm.cfg.autoStart = false;
+    let muts = 0;
+    const obs = new MutationObserver((list) => { muts += list.length; });
+    obs.observe(document.body, { childList: true, subtree: true, attributes: true, characterData: true });
+    const origWalk = window.idleCore.walk;
+    let walks = 0;
+    const stacks = [];
+    window.idleCore.walk = (f) => {
+      walks++;
+      if (walks <= 3) stacks.push(new Error().stack.split('\n').slice(1, 4).join(' <- '));
+      return origWalk(f);
+    };
+    const origHidden = Object.getOwnPropertyDescriptor(Document.prototype, 'hidden');
+    Object.defineProperty(Document.prototype, 'hidden', { configurable: true, get: () => true });
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+    setTimeout(() => {
+      muts = 0; walks = 0; stacks.length = 0;
+      window.__ws.emit({ kind: 'Diff', tick: 999, diff: { tick: 999 } });
+      setTimeout(() => {
+        obs.disconnect();
+        window.idleCore.walk = origWalk;
+        if (origHidden) Object.defineProperty(Document.prototype, 'hidden', origHidden);
+        document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+        if (window.cdFarm?.cfg && prevCdAuto !== undefined) window.cdFarm.cfg.autoStart = prevCdAuto;
+        if (prevAm) window.autoModules.set(true);
+        resolve({ muts, walks, stacks });
+      }, 1150);
+    }, 50);
+  }));
+  ok(hiddenStats.muts === 0 && hiddenStats.walks === 0, 'hidden tab causes 0 UI DOM mutations and 0 UI fiber walks over 1.15 s', JSON.stringify(hiddenStats));
 }
 
 async function sectionCdFarm(page, { q, attr, count, visible, ui }) {

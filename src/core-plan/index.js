@@ -28,19 +28,40 @@ export function createCorePlan(core = globalThis.idleCore) {
   const UNLOCKS = PLAN.unlocks;
 
   const directors = [];
+  const memCache = new Map();
+  let memWriteFailed = false;
+  const onStorage = (e) => { if (!e?.key) memCache.clear(); else memCache.delete(e.key); };
+  if (typeof W.addEventListener === 'function') W.addEventListener('storage', onStorage);
   const memOf = (name) => {
     const k = KEY + '.mem.' + name;
-    let o = {};
-    try { o = JSON.parse(store?.getItem(k) || '{}') ?? {}; } catch {}
+    const readCached = () => {
+      const raw = store?.getItem(k) ?? null;
+      const hit = memCache.get(k);
+      if (hit && hit.raw === raw) return hit.val;
+      let o = {};
+      try { o = JSON.parse(raw || '{}') ?? {}; } catch {}
+      memCache.set(k, { raw, val: o });
+      return o;
+    };
     return {
-      get: () => o,
+      get: readCached,
       set: (patch) => {
-        o = { ...o, ...patch };
-        try { store?.setItem(k, JSON.stringify(o)); } catch {}
+        const o = { ...readCached(), ...patch };
+        const raw = JSON.stringify(o);
+        try {
+          store?.setItem(k, raw);
+          memWriteFailed = false;
+          memCache.set(k, { raw, val: o });
+        } catch {
+          memWriteFailed = true;
+          memCache.delete(k);
+        }
         return o;
       },
     };
   };
+  memOf._root = memOf;
+  memOf._hasWriteError = () => memWriteFailed;
 
   function apply(o) {
     const applied = [], skipped = [];
@@ -130,7 +151,11 @@ export function createCorePlan(core = globalThis.idleCore) {
     _trackCash: runner.trackCash,
     _cashTrend60: runner.cashTrend60,
     _setPacer: runner.setPacer,
-    _unload: runner.unload,
+    _unload: () => {
+      if (typeof W.removeEventListener === 'function') W.removeEventListener('storage', onStorage);
+      memCache.clear();
+      runner.unload();
+    },
   };
 
   W.corePlan = api;

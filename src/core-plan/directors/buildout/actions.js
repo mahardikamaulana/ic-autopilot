@@ -544,13 +544,27 @@ export function createBuildoutActions(cp, core, cfg, P) {
     for (const [i, k] of Object.entries(ctx.reserveItems ?? {})) if (k > 0) used.add(+i);
     const protect = new Set([].concat(cfg.convertProtect ?? []).map(String)), units = ctx.boFarmUnits ?? {};
     const skipB = new Set([cb, sb, e.id.ws, e.id.farm, v.idB('Retail Store'), v.idB('Manufacturing Lab')]);
-    const lots = (item) => (ctx.deals ?? []).filter((d) => d.side === 'Sell' && d.item === item && (d.region ?? REGION) === REGION && d.amount > 0).map((d) => ({ price: d.price / d.amount, amount: d.amount }));
+    const sellByItem = new Map();
+    for (const d of ctx.deals ?? []) {
+      if (d.side !== 'Sell' || (d.region ?? REGION) !== REGION || !(d.amount > 0)) continue;
+      let arr = sellByItem.get(d.item);
+      if (!arr) sellByItem.set(d.item, arr = []);
+      arr.push({ price: d.price / d.amount, amount: d.amount });
+    }
+    for (const arr of sellByItem.values()) if (arr.length > 1) arr.sort((x, y) => y.price - x.price);
+    const bidAtDepth = (item, have) => {
+      const lots = sellByItem.get(item);
+      if (!lots) return 0;
+      let left = Math.max(0, have);
+      for (const l of lots) { if (left < l.amount) return l.price; left -= l.amount; }
+      return 0;
+    };
     const cands = [];
     for (const g of v.groups) {
       const r = v.st.recipes?.[g.process ?? g.recipe] ?? C.recipes[g.recipe], out = r?.outputs?.[0], it = C.items[out?.item];
       if (!(g.count > 0) || g.paused || !r || !out || !it || (r.inputs ?? []).length || skipB.has(g.building) || (units[g.building] ?? 0) > 0 || protect.has(String(g.id)) || (g.name && protect.has(g.name))) continue;
       if ((r.outputs ?? []).some((o) => used.has(o.item)) || it.intangible || GLOBAL_ITEMS.includes(it.name) || cp.ENGINE_ITEMS.includes(it.name) || demolishing(g.building) > 0) continue;
-      const bid = core.planner.itemValues({ catalog: v.catalog, bids: { [out.item]: lots(out.item) }, stock: { [out.item]: v.st.stock?.[REGION]?.[out.item] ?? 0 } })[out.item];
+      const bid = bidAtDepth(out.item, v.st.stock?.[REGION]?.[out.item] ?? 0);
       if (!(bid > 0)) continue;
       const perH = g.count * out.amount * P.runsH(r, v.st.layouts?.[g.process ?? g.recipe]?.fx?.rate ?? 1) * bid, acres = g.count * (v.bld(g.building).acres || 1);
       if (perH / acres < chainAcreH) cands.push({ g, r, item: it.name, perH, acreH: perH / acres });

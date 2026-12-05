@@ -33,7 +33,7 @@ export function createCore() {
   let uiShell = null;
   let alerts = null;
   const ledger = createLedger({ store, getToast: () => alerts.toast });
-  uiShell = createUiShell({ hasDom: HAS_DOM, state, ledgerApi: ledger.ledgerApi });
+  uiShell = createUiShell({ hasDom: HAS_DOM, state, ledgerApi: ledger.ledgerApi, realHidden: socket.realHidden });
   alerts = createAlerts({
     hasDom: HAS_DOM,
     state,

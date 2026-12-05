@@ -31,10 +31,26 @@ export function createRunner(core, cfg, { W, store, sstore, KEY, LIVE_KEY, LOCK_
 
   function context(r) {
     const ap = W.earlyGame;
-    let apRes = null; try { apRes = ap?.reserve?.() ?? null; } catch {}
     const others = core.reserves.merged();
+    let apRes = others?.by?.earlyGame ?? null;
+    if (!apRes) { try { apRes = ap?.reserve?.() ?? null; } catch {} }
     let floor = 0;
     for (const [n, x] of Object.entries(others?.by ?? {})) if (n !== 'corePlan') floor = Math.max(floor, x.moneyFloor ?? 0);
+    const stepMem = new Map();
+    const mem = (name) => {
+      let cached = stepMem.get(name);
+      if (!cached) {
+        const base = memOf(name);
+        let has = false, val;
+        cached = {
+          get: () => { if (!has) { val = base.get(); has = true; } return val; },
+          set: (patch) => { has = false; return base.set(patch); },
+        };
+        stepMem.set(name, cached);
+      }
+      return cached;
+    };
+    mem._root = memOf._root ?? memOf;
     return {
       planDone: apRes ? apRes.phase === 'done' : null,
       ap: ap?.cfg ? { neverSell: [...(ap.cfg.neverSell ?? [])], cdBooster: ap.cfg.cdBooster, running: !!ap.running } : null,
@@ -46,7 +62,7 @@ export function createRunner(core, cfg, { W, store, sstore, KEY, LIVE_KEY, LOCK_
       reserveItems: (() => { const o = {}; for (const [n, x] of Object.entries(others?.by ?? {})) if (n !== 'corePlan') for (const [i, k] of Object.entries(x.items ?? {})) o[i] = (o[i] ?? 0) + k; return o; })(),
       now: Date.now(), premium: !!r?.st?.premium, deals: r?.deals ?? [], contracts: r?.contracts ?? null,
       retailBoard: (() => { try { const j = lastEngine?.retailJson?.(); return typeof j === 'string' ? JSON.parse(j) : j ?? null; } catch { return null; } })(),
-      mem: memOf, live: running && !cfg.dryRun, dryRun: cfg.dryRun, pauseSent: Object.fromEntries(pauseSent),
+      mem, live: running && !cfg.dryRun, dryRun: cfg.dryRun, pauseSent: Object.fromEntries(pauseSent),
       mods: { cdFarm: W.cdFarm ?? null, labRunner: W.labRunner ?? null, autoSell: W.autoSell ?? null, autoUtil: W.autoUtil ?? null, autoCourier: W.autoCourier ?? null, earlyGame: W.earlyGame ?? null },
     };
   }
@@ -104,6 +120,9 @@ export function createRunner(core, cfg, { W, store, sstore, KEY, LIVE_KEY, LOCK_
     if (stepping || unloaded) return;
     stepping = true;
     try {
+      const now = Date.now();
+      for (const [k, ts] of pauseSent) if (now - ts > 1800000) pauseSent.delete(k);
+      for (const k of Object.keys(lastWouldAt)) if (now - lastWouldAt[k] > 300000) delete lastWouldAt[k];
       const r = read(true);
       if (!r) { last = { waits: ['waiting for the game'] }; return; }
       trackCash(r.v);

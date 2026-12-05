@@ -123,10 +123,10 @@ export function createAutoHq(core) {
     };
   }
 
-  let unloaded = false, busy = false, loopTimer = null, fails = 0, retryAt = 0;
+  let unloaded = false, busy = false, loopTimer = null, fails = 0, retryAt = 0, previewAt = 0, previewForce = true, uiRev = 1;
   const info = { note: 'Off', level: 1, pointsFree: 0, pointsSpent: 0, nextTile: null, nextCost: null, levelCost: null };
   const log = [];
-  const note = (kind, text) => { core.ledger.add(TAG, kind, text); log.push(new Date().toLocaleTimeString() + ' ' + text); if (log.length > 12) log.shift(); };
+  const note = (kind, text) => { core.ledger.add(TAG, kind, text); log.push(new Date().toLocaleTimeString() + ' ' + text); if (log.length > 12) log.shift(); uiRev++; };
 
   function read(fresh = false) {
     const { ws, st, catalog } = core.walk(fresh);
@@ -173,7 +173,7 @@ export function createAutoHq(core) {
         }
       }
     } catch (e) { console.error('[autoHq]', e); }
-    finally { busy = false; render(); ensureLoop(); }
+    finally { busy = false; uiRev++; render(); ensureLoop(); }
   }
 
   function ensureLoop() {
@@ -185,7 +185,7 @@ export function createAutoHq(core) {
   function set(on) {
     on = !!on;
     if (conf.on === on) return on;
-    conf.on = on; save(); fails = 0; retryAt = 0;
+    conf.on = on; save(); fails = 0; retryAt = 0; previewForce = true; uiRev++;
     note('info', 'Auto HQ ' + (on ? 'on' : 'off'));
     ensureLoop(); render();
     if (on) step();
@@ -193,7 +193,7 @@ export function createAutoHq(core) {
   }
   function setPreset(id) {
     if (!HQ_PRESETS[id] || conf.preset === id) return conf.preset;
-    conf.preset = id; save();
+    conf.preset = id; save(); previewForce = true; uiRev++;
     note('info', 'HQ preset: ' + HQ_PRESETS[id].label);
     render();
     return conf.preset;
@@ -202,14 +202,14 @@ export function createAutoHq(core) {
     const n = Number(v);
     if (!Number.isFinite(n) || n < 1) return conf.maxLevel;
     conf.maxLevel = Math.max(1, Math.min(99, Math.floor(n)));
-    save(); render();
+    save(); previewForce = true; uiRev++; render();
     return conf.maxLevel;
   }
   function setReserveCash(v) {
     const n = Number(v);
     if (!Number.isFinite(n) || n < 0) return conf.reserveCash;
     conf.reserveCash = Math.floor(n);
-    save(); render();
+    save(); previewForce = true; uiRev++; render();
     return conf.reserveCash;
   }
   const status = () => (conf.on ? 'on' : 'off') + ': ' + (info.note || 'ready');
@@ -227,13 +227,14 @@ export function createAutoHq(core) {
     '.ahq-list{margin:6px 0 0;padding-left:18px}.ahq-muted{color:var(--muted,#808086)}' +
     '@media (prefers-reduced-motion:reduce){.ahq-track,.ahq-track::after{transition:none}}';
 
-  let styleEl = null, domOff = null, box = null, mounted = false, uiSig = '';
+  let styleEl = null, domOff = null, box = null, mounted = false, lastUiRev = -1;
+  const setText = (el, t) => { if (el.textContent !== t) el.textContent = t; };
   function hqPanel() {
     return document.querySelector('section.panel > .panel-head.hq-head')?.parentElement ?? null;
   }
   function inject() {
-    if (!HAS_DOM || unloaded || !mounted) return;
-    const panel = hqPanel();
+    if (!HAS_DOM || unloaded || !mounted || core.ui.isHidden?.()) return;
+    const panel = box?.isConnected ? box.parentElement : hqPanel();
     if (!panel) { box?.remove(); return; }
     const head = panel.querySelector(':scope > .panel-head');
     if (!box) {
@@ -249,32 +250,37 @@ export function createAutoHq(core) {
           h('span', { class: 'ahq-val', 'data-ahq': 'val' })),
         h('div', { class: 'ahq-muted', 'data-ahq': 'note', 'aria-live': 'polite' }),
         h('ul', { class: 'ahq-list ahq-muted', 'data-ahq': 'log' }));
-      uiSig = '';
+      lastUiRev = -1;
     }
-    if (box.previousElementSibling !== head) head.after(box);
-    const r = read();
-    if (r && !conf.on) {
-      const p = plan(r.st, r.catalog);
-      Object.assign(info, {
-        level: p.level, pointsFree: p.pointsFree, pointsSpent: p.pointsSpent,
-        nextTile: p.nextTile ? { id: p.nextTile.id, name: p.nextTile.name, have: hq.nodeCount(r.st, p.nextTile.id), total: p.nextTile.costs?.length ?? 0 } : null,
-        nextCost: p.nextCost, levelCost: p.levelCost, note: p.note,
-      });
+    if (box.previousElementSibling !== head) { head.after(box); previewForce = true; lastUiRev = -1; }
+    const now = Date.now();
+    if (!conf.on && (previewForce || now - previewAt >= 2000)) {
+      const r = read();
+      if (r) {
+        previewAt = now; previewForce = false;
+        const p = plan(r.st, r.catalog);
+        Object.assign(info, {
+          level: p.level, pointsFree: p.pointsFree, pointsSpent: p.pointsSpent,
+          nextTile: p.nextTile ? { id: p.nextTile.id, name: p.nextTile.name, have: hq.nodeCount(r.st, p.nextTile.id), total: p.nextTile.costs?.length ?? 0 } : null,
+          nextCost: p.nextCost, levelCost: p.levelCost, note: p.note,
+        });
+        uiRev++;
+      }
     }
-    const sig = JSON.stringify([conf, info, log]);
-    if (sig === uiSig) return;
-    uiSig = sig;
-    box.querySelector('input[role="switch"]').checked = conf.on;
+    if (uiRev === lastUiRev) return;
+    lastUiRev = uiRev;
+    const sw = box.querySelector('input[role="switch"]');
+    if (sw.checked !== conf.on) sw.checked = conf.on;
     const ps = box.querySelector('[data-ahq="preset"]');
-    if (document.activeElement !== ps) ps.value = conf.preset;
-    const ml = box.querySelector('[data-ahq="maxlv"]');
-    if (document.activeElement !== ml) ml.value = String(conf.maxLevel);
-    box.querySelector('[data-ahq="val"]').textContent = 'Lv ' + info.level + '/99 · ' + info.pointsFree + ' free pt(s)' + (info.nextTile ? ' · Next: ' + info.nextTile.name + ' (' + info.nextTile.have + '/' + info.nextTile.total + ')' : '');
-    const nt = box.querySelector('[data-ahq="note"]');
-    nt.textContent = info.note || ''; nt.hidden = !info.note;
+    if (document.activeElement !== ps && ps.value !== conf.preset) ps.value = conf.preset;
+    const ml = box.querySelector('[data-ahq="maxlv"]'), mls = String(conf.maxLevel);
+    if (document.activeElement !== ml && ml.value !== mls) ml.value = mls;
+    setText(box.querySelector('[data-ahq="val"]'), 'Lv ' + info.level + '/99 · ' + info.pointsFree + ' free pt(s)' + (info.nextTile ? ' · Next: ' + info.nextTile.name + ' (' + info.nextTile.have + '/' + info.nextTile.total + ')' : ''));
+    const nt = box.querySelector('[data-ahq="note"]'), ntTxt = info.note || '';
+    setText(nt, ntTxt); if (nt.hidden !== !ntTxt) nt.hidden = !ntTxt;
     box.querySelector('[data-ahq="log"]').replaceChildren(...log.slice(-6).map((l) => h('li', {}, l)));
   }
-  const render = () => { if (mounted && !unloaded) inject(); };
+  const render = () => { if (mounted && !unloaded) { previewForce = true; inject(); } };
   function mountUi() {
     mounted = true;
     styleEl = h('style', { id: 'ahq-style' }, CSS);

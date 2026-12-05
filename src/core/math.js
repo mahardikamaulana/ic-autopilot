@@ -14,14 +14,14 @@ export const batchCost = (type, owned, k) => {
 };
 
 export function bestBatch(type, owned, income, cycles) {
-  const cap = 360 * TYPES[type].cd;
-  let best = null;
+  const t = TYPES[type], cd = t.cd, cap = 360 * cd, halfBase = t.base / 2;
+  let best = null, c = 0;
   for (let k = 1; k <= 200; k++) {
-    const c = batchCost(type, owned, k);
-    const batchesH = Math.min(cycles, cap / (k * TYPES[type].cd));
+    c += Math.floor(t.base * 100 * (20 + owned + k - 1) / 20) / 100 - halfBase + t.items;
+    const batchesH = Math.min(cycles, cap / (k * cd));
     const spendH = batchesH * c;
     if (spendH > income) break;
-    const cdH = batchesH * k * TYPES[type].cd, perCd = c / (k * TYPES[type].cd);
+    const cdH = batchesH * k * cd, perCd = c / (k * cd);
     if (!best || cdH > best.cdH + 1e-9 || (Math.abs(cdH - best.cdH) < 1e-9 && perCd < best.perCd)) best = { k, perCd, cdH, spendH };
   }
   return best ?? { k: 1, perCd: batchCost(type, owned, 1), cdH: 0, spendH: 0 };

@@ -17,6 +17,22 @@ export function createRetailFacts(cp, core) {
   const RECIPE = T.goods;
   const STORE = T.store, GROUP_NAME = T.groupName, WORKSHOP = 'Workshop', FT = T.ftRecipe, FT_GROUP = T.ftGroup;
   const cfg = () => cp.cfg;
+  const recipesByOutCache = new WeakMap();
+  const byOut = (C) => {
+    let m = recipesByOutCache.get(C);
+    if (!m) {
+      m = new Map();
+      for (const r of Object.values(C.recipes)) {
+        const outId = r.outputs?.[0]?.item;
+        if (outId == null) continue;
+        let arr = m.get(outId);
+        if (!arr) m.set(outId, arr = []);
+        arr.push(r);
+      }
+      recipesByOutCache.set(C, m);
+    }
+    return m;
+  };
 
   function checkBoard(board, ids, reg = REGION) {
     if (!board || typeof board !== 'object') return 'no board from engine.retailJson()';
@@ -55,10 +71,11 @@ export function createRetailFacts(cp, core) {
     const reg = v.region ?? REGION;
     const rows = board?.shelves?.[reg] ?? board?.shelves?.[String(reg)];
     const out = {};
+    const recMap = byOut(v.C);
     if (rows && typeof rows === 'object') for (const id of Object.keys(rows)) {
       const n = v.C.items[id]?.name;
       if (!n || (cp.ENGINE_ITEMS.includes(n) && !RECIPE[n])) continue;
-      const rs = Object.values(v.C.recipes).filter((r) => r.outputs?.[0]?.item === +id && v.unlocked(v.bld(r.building).name));
+      const rs = (recMap.get(+id) ?? []).filter((r) => v.unlocked(v.bld(r.building).name));
       const r = rs.find((x) => x.name === RECIPE[n]) ?? rs[0];
       if (r) out[n] = r.name;
     }
@@ -66,9 +83,12 @@ export function createRetailFacts(cp, core) {
   }
 
   function demandEvent(we, tick) {
-    if (!we?.raw) return null;
-    let j = null;
-    try { j = typeof we.raw === 'string' ? JSON.parse(we.raw) : we.raw; } catch { return /demand/i.test(String(we.raw)); }
+    if (!we) return null;
+    let j = we.parsed ?? null;
+    if (!j) {
+      if (!we.raw) return null;
+      try { j = typeof we.raw === 'string' ? JSON.parse(we.raw) : we.raw; } catch { return /demand/i.test(String(we.raw)); }
+    }
     let hit = false;
     const walk = (o) => {
       if (hit || !o || typeof o !== 'object') return;

@@ -115,44 +115,55 @@ export function registerEndgameDirector(cp, core) {
     };
   }
 
+  const chainCache = new WeakMap();
+  const makerCache = new WeakMap();
   function solveChain(v, targetRate = 1, recipeName = ET.scale?.recipe) {
     const sc = ET.scale;
     if (!recipeName) return [];
-    const rootId = v.idR(recipeName);
-    const rootR = rootId != null ? v.C.recipes[rootId] : null;
-    if (!rootR) return [];
-    const makerOf = {};
-    for (const r of Object.values(v.C.recipes)) {
-      const out = r.outputs?.[0]?.item;
-      if (out != null && makerOf[out] == null) makerOf[out] = r;
-    }
-    const rootItem = rootR.outputs?.[0]?.item;
-    if (rootItem != null) makerOf[rootItem] = rootR;
-
-    const demand = {};
-    const order = [];
-    const seen = new Set();
-    function visit(itemId, qtyPerHr) {
-      demand[itemId] = (demand[itemId] ?? 0) + qtyPerHr;
-      const r = makerOf[itemId];
-      if (!r) return;
-      const outAmt = r.outputs.find((o) => o.item === itemId)?.amount || 1;
-      const runsPerHr = qtyPerHr / outAmt;
-      for (const inp of r.inputs ?? []) visit(inp.item, runsPerHr * inp.amount);
-      if (!seen.has(r.id)) {
-        seen.add(r.id);
-        order.push({ r, itemId });
+    let byRec = chainCache.get(v.C);
+    let tpl = byRec?.get(recipeName);
+    if (!tpl) {
+      const rootId = v.idR(recipeName);
+      const rootR = rootId != null ? v.C.recipes[rootId] : null;
+      if (!rootR) return [];
+      let baseMaker = makerCache.get(v.C);
+      if (!baseMaker) {
+        baseMaker = {};
+        for (const r of Object.values(v.C.recipes)) {
+          const out = r.outputs?.[0]?.item;
+          if (out != null && baseMaker[out] == null) baseMaker[out] = r;
+        }
+        makerCache.set(v.C, baseMaker);
       }
+      const rootItem = rootR.outputs?.[0]?.item;
+      const makerOf = rootItem != null && baseMaker[rootItem] !== rootR ? { ...baseMaker, [rootItem]: rootR } : baseMaker;
+      const unitDemand = {};
+      const order = [];
+      const seen = new Set();
+      function visit(itemId, qtyPerUnit) {
+        unitDemand[itemId] = (unitDemand[itemId] ?? 0) + qtyPerUnit;
+        const r = makerOf[itemId];
+        if (!r) return;
+        const outAmt = r.outputs.find((o) => o.item === itemId)?.amount || 1;
+        const runsPerUnit = qtyPerUnit / outAmt;
+        for (const inp of r.inputs ?? []) visit(inp.item, runsPerUnit * inp.amount);
+        if (!seen.has(r.id)) {
+          seen.add(r.id);
+          order.push({ r, itemId, outAmt });
+        }
+      }
+      if (rootItem != null) visit(rootItem, 1);
+      tpl = { order, unitDemand };
+      if (!byRec) chainCache.set(v.C, byRec = new Map());
+      byRec.set(recipeName, tpl);
     }
-    if (rootItem != null) visit(rootItem, targetRate);
 
-    return order.map(({ r, itemId }) => {
+    return tpl.order.map(({ r, itemId, outAmt }) => {
       const b = r.building;
       const bd = v.bld(b);
       const bn = bd.name;
       const rn = r.name;
-      const qtyPerHr = demand[itemId] ?? 0;
-      const outAmt = r.outputs.find((o) => o.item === itemId)?.amount || 1;
+      const qtyPerHr = (tpl.unitDemand[itemId] ?? 0) * targetRate;
       const floorSpec = sc?.floors?.[rn] ?? sc?.floors?.[bn] ?? null;
       const rate = v.st.layouts?.[r.id]?.fx?.rate ?? floorSpec?.rate ?? 1;
       const perBldH = (7200 / r.ticks) * outAmt * rate;
@@ -178,14 +189,17 @@ export function registerEndgameDirector(cp, core) {
   }
 
   function maxTier(v) {
-    const cap = acreCapOf(v);
-    let best = 1;
-    for (let t = 1; t <= 50; t++) {
-      const nodes = solveChain(v, t);
-      if (!nodes.length) break;
-      const needAcres = nodes.reduce((a, n) => a + n.acres, 0) + fixedNonChainAcres(v, nodes);
-      if (needAcres <= cap - cfg.bufferAcres) best = t;
-      else break;
+    const n1 = solveChain(v, 1);
+    if (!n1.length) return 1;
+    const capLeft = acreCapOf(v) - cfg.bufferAcres - fixedNonChainAcres(v, n1);
+    if (n1.reduce((a, n) => a + n.acres, 0) > capLeft) return 1;
+    let lo = 2, hi = 50, best = 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const nodes = solveChain(v, mid);
+      const needAcres = nodes.reduce((a, n) => a + n.acres, 0);
+      if (needAcres <= capLeft) { best = mid; lo = mid + 1; }
+      else hi = mid - 1;
     }
     return best;
   }

@@ -15,7 +15,10 @@ export function createAutoTransferUi({ core, hasDom, store, jobsApi, onOpenState
     '.at-pill.good{background:rgba(34,181,115,.14);color:var(--status-good,#22b573)}.at-pill.warn{background:rgba(242,169,59,.14);color:var(--status-warn,#f2a93b)}';
 
   const QUICK_ITEMS = ['Fuel', 'Iron Frame', 'Concrete', 'Glass'];
-  let P = null, chrome = null, styleEl = null, timer = null, editingKey = null;
+  const setText = K.setText ?? ((el, t) => { if (el.textContent !== t) el.textContent = t; });
+  const setClass = K.setClass ?? ((el, c) => { if (el.className !== c) el.className = c; });
+  const setProp = (el, k, v) => { if (el[k] !== v) el[k] = v; };
+  let P = null, chrome = null, styleEl = null, timer = null, editingKey = null, cardsSig = '', resizeRaf = 0;
   const refs = {};
 
   function resolveItemId(catalog, val) {
@@ -64,20 +67,20 @@ export function createAutoTransferUi({ core, hasDom, store, jobsApi, onOpenState
     renderPreview();
   }
 
-  function renderPreview() {
-    const r = read();
-    if (!r) { refs.preview.textContent = 'Waiting for game state…'; return; }
+  function renderPreview(rArg) {
+    const r = rArg ?? read();
+    if (!r) { setText(refs.preview, 'Waiting for game state…'); return; }
     const from = toInt(refs.from.value, 0, 3, 0);
     const to = toInt(refs.to.value, 0, 3, 1);
     const itemId = resolveItemId(r.catalog, refs.itemIn.value);
-    if (itemId == null) { refs.preview.textContent = 'Pick a valid item name or ID.'; return; }
-    if (from === to) { refs.preview.textContent = 'Source and destination regions must differ.'; return; }
+    if (itemId == null) { setText(refs.preview, 'Pick a valid item name or ID.'); return; }
+    if (from === to) { setText(refs.preview, 'Source and destination regions must differ.'); return; }
     const it = itemOf(r.catalog, itemId);
     const src = stockOf(r.st, from, itemId);
     const dst = stockOf(r.st, to, itemId);
     const fly = inFlightTo(r.st, to, itemId);
     const load = loadOf(it, r.st);
-    refs.preview.textContent = `${regionName(from)}: ${num(src)} · ${regionName(to)}: ${num(dst)}${fly ? ' (+' + num(fly) + ' in transit)' : ''} · Load: ${num(load)}/trip`;
+    setText(refs.preview, `${regionName(from)}: ${num(src)} · ${regionName(to)}: ${num(dst)}${fly ? ' (+' + num(fly) + ' in transit)' : ''} · Load: ${num(load)}/trip`);
   }
 
   function onSaveRoute(e) {
@@ -129,10 +132,10 @@ export function createAutoTransferUi({ core, hasDom, store, jobsApi, onOpenState
       K.field('Priority rules', refs.prioSel, refs.policyDesc),
       h('div', { class: 'idc-tools' }, refs.applyPlanBtn));
 
-    refs.from = h('select', { class: 'idc-sel', 'aria-label': 'From region', onchange: renderPreview });
-    refs.to = h('select', { class: 'idc-sel', 'aria-label': 'To region', onchange: renderPreview });
+    refs.from = h('select', { class: 'idc-sel', 'aria-label': 'From region', onchange: () => renderPreview() });
+    refs.to = h('select', { class: 'idc-sel', 'aria-label': 'To region', onchange: () => renderPreview() });
     refs.datalist = h('datalist', { id: 'at-items-list' });
-    refs.itemIn = h('input', { type: 'text', list: 'at-items-list', placeholder: 'Item name or ID', 'aria-label': 'Item', oninput: renderPreview });
+    refs.itemIn = h('input', { type: 'text', list: 'at-items-list', placeholder: 'Item name or ID', 'aria-label': 'Item', oninput: () => renderPreview() });
     refs.quickBar = h('div', { class: 'idc-quicks' }, ...QUICK_ITEMS.map((name) => h('button', {
       type: 'button',
       onclick: () => { refs.itemIn.value = name; renderPreview(); },
@@ -170,43 +173,55 @@ export function createAutoTransferUi({ core, hasDom, store, jobsApi, onOpenState
     P = K.createPanel({
       id: 'at', title: 'Auto transfer', cls: 'at-panel', state: ui, save: saveUi, headExtra: [refs.badge],
       tabs: [{ id: 'routes', label: 'Routes', content: routesPane }, { id: 'log', label: 'Log', content: logt.content }],
-      onClose: () => panel(false), onTab: () => render(), opener: () => chrome?.opener,
+      onClose: () => panel(false), onTab: () => (timer?.trigger ? timer.trigger() : render()), onMin: () => timer?.trigger?.(), opener: () => chrome?.opener,
       defaultPlace: () => ({ right: 20 }),
     });
+    cardsSig = '';
     loadEditor(null);
   }
 
   function renderRoutes(r) {
     const active = activeCount();
-    refs.badge.textContent = active ? `${active} active` : 'Idle';
-    refs.badge.className = 'idc-badge' + (active ? ' live' : '');
+    setText(refs.badge, active ? `${active} active` : 'Idle');
+    setClass(refs.badge, 'idc-badge' + (active ? ' live' : ''));
+    if ((ui.tab || 'routes') !== 'routes') return;
 
     const plan = core.plans?.current?.();
     const planOpt = refs.prioSel.querySelector('option[value="plan"]');
-    if (planOpt) planOpt.textContent = 'Follow active plan (' + (plan?.label ?? 'default') + ')';
+    if (planOpt) setText(planOpt, 'Follow active plan (' + (plan?.label ?? 'default') + ')');
     if (refs.prioSel.value !== conf.priorityMode) refs.prioSel.value = conf.priorityMode;
     const pol = core.courier?.effectivePolicy?.();
-    refs.policyDesc.textContent = pol ? `Courier queue: ${pol.order.join(' → ')} (max ${pol.maxConsecutive} in a row)` : '';
-    refs.applyPlanBtn.disabled = !r || !(plan?.transfers?.routes?.length);
+    setText(refs.policyDesc, pol ? `Courier queue: ${pol.order.join(' → ')} (max ${pol.maxConsecutive} in a row)` : '');
+    setProp(refs.applyPlanBtn, 'disabled', !r || !(plan?.transfers?.routes?.length));
 
     if (r) {
       populateRegions(refs.from, r.st, refs.from.value || '0');
       populateRegions(refs.to, r.st, refs.to.value || '1');
       populateItems(r.catalog);
     }
-    renderPreview();
+    renderPreview(r);
 
     if (!jobs.size) {
-      refs.routesList.replaceChildren(h('div', { class: 'idc-desc' }, 'No cross-region routes yet. Add one above or apply routes from the active plan.'));
+      if (cardsSig !== '__empty__') {
+        cardsSig = '__empty__';
+        refs.routesList.replaceChildren(h('div', { class: 'idc-desc' }, 'No cross-region routes yet. Add one above or apply routes from the active plan.'));
+      }
       return;
     }
 
     const rules = activeRules();
-    const cards = [...jobs.entries()].map(([key, j]) => {
+    const rows = [...jobs.entries()].map(([key, j]) => {
       const src = r ? stockOf(r.st, j.from, j.item) : 0;
       const dst = r ? stockOf(r.st, j.to, j.item) : 0;
       const fly = r ? inFlightTo(r.st, j.to, j.item) : 0;
       const reason = core.courier?.explainJob ? core.courier.explainJob({ job: j, destStock: dst, inFlight: fly, destEff: dst + fly }, rules, { catalog: r?.catalog }) : '';
+      return { key, j, src, dst, fly, reason };
+    });
+    const nextSig = rows.map(({ key, j, src, dst, fly, reason }) => `${key}|${src}|${dst}|${fly}|${j.status}|${j.tone}|${j.moved}|${j.paused}|${j.minDest}|${j.targetDest}|${j.reserve}|${reason}`).join('\n');
+    if (nextSig === cardsSig) return;
+    cardsSig = nextSig;
+
+    const cards = rows.map(({ key, j, src, dst, fly, reason }) => {
       const pillCls = 'at-pill' + (j.tone === 'good' ? ' good' : j.tone === 'warn' ? ' warn' : '');
       return h('div', { class: 'at-card', 'data-route': key },
         h('div', { class: 'at-head' },
@@ -225,15 +240,15 @@ export function createAutoTransferUi({ core, hasDom, store, jobsApi, onOpenState
 
   function render() {
     if (!hasDom || state.unloaded) return;
-    const r = read();
+    const open = !!P?.el.isConnected, expanded = open && !ui.min;
     const active = activeCount();
     const tone = active ? 'run' : '';
     chrome?.setPill(active ? String(active) : '', tone, !active);
     chrome?.setChip(active ? `Transfers ${active}` : 'Transfers', tone, active ? `${active} active transfer route${active > 1 ? 's' : ''}` : 'Inter-region transfers');
-    const open = !!P?.el.isConnected;
     chrome?.setOpen(open);
-    if (open) {
-      K.setTone(P.dot, tone);
+    if (open) K.setTone(P.dot, tone);
+    if (expanded) {
+      const r = (ui.tab || 'routes') === 'routes' ? read() : null;
       renderRoutes(r);
       K.syncLog(P, ui, refs.logv);
     }
@@ -244,10 +259,10 @@ export function createAutoTransferUi({ core, hasDom, store, jobsApi, onOpenState
     if (show) { if (!P) buildPanel(); P.mount(opts); } else P?.unmount();
     ui.open = !!show; saveUi();
     onOpenState?.(ui.open);
-    render();
+    if (timer?.trigger) timer.trigger(); else render();
   }
 
-  const onResize = () => P?.place();
+  const onResize = () => { if (!resizeRaf && P?.el.isConnected) resizeRaf = requestAnimationFrame(() => { resizeRaf = 0; P?.place(); }); };
 
   function mountUi() {
     if (!styleEl) {
@@ -261,13 +276,14 @@ export function createAutoTransferUi({ core, hasDom, store, jobsApi, onOpenState
       chipInsert: (tools, el) => tools.insertBefore(el, tools.querySelector('.tip-anchor') || null),
     });
     chrome.mount();
-    timer = setInterval(render, 1000);
+    timer = K.uiLoop ? K.uiLoop(render, { activeMs: 1000, idleMs: 4000, isActive: () => !!P?.el.isConnected && !ui.min }) : { t: setInterval(render, 1000), stop() { clearInterval(this.t); } };
     if (ui.open) panel(true); else render();
     addEventListener('resize', onResize);
   }
 
   function unmountUi() {
-    clearInterval(timer); timer = null;
+    timer?.stop?.(); timer = null;
+    if (resizeRaf) { cancelAnimationFrame(resizeRaf); resizeRaf = 0; }
     P?.unmount(); chrome?.unmount();
     styleEl?.remove(); styleEl = null;
     P = chrome = null;
